@@ -2,9 +2,13 @@ name: ratchet
 description: Architectural bloat ratchet for Go, TypeScript, and Python
 inputs:
   mode:
-    description: Command mode (diff or scan)
+    description: Command mode (diff, scan, or window)
     required: false
     default: diff
+  commits:
+    description: Sliding window commit count for window mode
+    required: false
+    default: ""
   base:
     description: Base git ref for diff mode
     required: false
@@ -36,6 +40,7 @@ runs:
       shell: bash
       env:
         RATCHET_MODE: ${{ inputs.mode }}
+        RATCHET_COMMITS: ${{ inputs.commits }}
         RATCHET_BASE: ${{ inputs.base }}
         RATCHET_HEAD: ${{ inputs.head }}
         RATCHET_DIR: ${{ inputs.dir }}
@@ -51,6 +56,9 @@ runs:
         args=("$RATCHET_MODE" --format "$RATCHET_FORMAT")
         if [ -n "$RATCHET_CONFIG" ]; then
           args+=(--config "$RATCHET_CONFIG")
+        fi
+        if [ "$RATCHET_MODE" = "window" ] && [ -n "$RATCHET_COMMITS" ]; then
+          args+=(--commits "$RATCHET_COMMITS")
         fi
         if [ "$RATCHET_MODE" = "diff" ]; then
           base="$RATCHET_BASE"
