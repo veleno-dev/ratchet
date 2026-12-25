@@ -68,6 +68,14 @@ caps:
   test_only_loc: 150
   parallel_loc: 150
 
+# Per-PR bugfix margin for existing over-cap items (set to 0 for strict zero-growth).
+# Brand-new files/god-types/test-only/parallel/forbidden-imports always fail immediately.
+slack:
+  file_loc: 50
+  cmd_loc: 60
+  god_methods: 3
+  freeze_loc: 15
+
 freeze:
   - path: "legacy/old-service"
     reason: "Migrating to v2"

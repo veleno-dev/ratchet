@@ -105,7 +105,7 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 	for _, bin := range headBins {
 		hLOC := head.CmdBins[bin]
 		bLOC := base.CmdBins[bin]
-		if hLOC > cfg.Caps.CmdLOC && hLOC > bLOC {
+		if hLOC > cfg.Caps.CmdLOC && (bLOC == 0 || hLOC-bLOC > cfg.Slack.CmdLOC) {
 			add("cmd-loc", bin, "",
 				fmt.Sprintf("%s grew %d -> %d LOC (+%d, cap %d)", bin, bLOC, hLOC, hLOC-bLOC, cfg.Caps.CmdLOC),
 				fmt.Sprintf("Move new logic from %s into internal/ so %s stays <= %d LOC.", bin, bin, max(bLOC, cfg.Caps.CmdLOC)),
@@ -116,7 +116,7 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 	if cfg.Caps.FileLOC > 0 {
 		for _, bf := range head.BigFiles {
 			bLOC := base.FileLOC[bf.Path]
-			if bf.LOC > bLOC {
+			if bLOC == 0 || bf.LOC-bLOC > cfg.Slack.FileLOC {
 				add("file-loc", bf.Path, bf.Path,
 					fmt.Sprintf("%s grew %d -> %d LOC (+%d, cap %d)", bf.Path, bLOC, bf.LOC, bf.LOC-bLOC, cfg.Caps.FileLOC),
 					fmt.Sprintf("Split new logic out of %s into its own file (or delete >=%d lines) so it does not grow.", bf.Path, bf.LOC-max(bLOC, cfg.Caps.FileLOC)),
@@ -128,7 +128,7 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 	for _, fr := range cfg.Freeze {
 		bLOC := base.PrefixLOC(fr.Path)
 		hLOC := head.PrefixLOC(fr.Path)
-		if hLOC > bLOC {
+		if hLOC-bLOC > cfg.Slack.FreezeLOC {
 			msg := fmt.Sprintf("frozen %s grew %d -> %d LOC (+%d)", fr.Path, bLOC, hLOC, hLOC-bLOC)
 			fix := fmt.Sprintf("Path %s is frozen: move new work to the replacement path or delete >=%d lines here.", fr.Path, hLOC-bLOC)
 			if fr.Reason != "" {
@@ -150,7 +150,7 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 				fmt.Sprintf("new god type %s (%d methods, %d files, %d LOC)", g.Key, g.Methods, g.Files, g.LOC),
 				fmt.Sprintf("Split %s into smaller focused types before merging.", g.Name),
 				0, g.Methods)
-		} else if g.Methods > bg.Methods {
+		} else if g.Methods-bg.Methods > cfg.Slack.GodMethods {
 			add("god-type", g.Key, g.File,
 				fmt.Sprintf("god type %s grew %d -> %d methods (+%d)", g.Key, bg.Methods, g.Methods, g.Methods-bg.Methods),
 				fmt.Sprintf("Do not add methods to %s; extract a new focused type/package for the new behavior.", g.Name),

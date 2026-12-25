@@ -192,6 +192,8 @@ func TestTypeScriptRulesAndDelegationExclusion(t *testing.T) {
 func TestRatchetDiffGrandfathersOldDebtAndBlocksGrowth(t *testing.T) {
 	cfg := config.Default()
 	cfg.Caps.FileLOC = 50
+	cfg.Slack.FileLOC = 20
+	cfg.Slack.FreezeLOC = 10
 	cfg.Freeze = []config.FreezeRule{{Path: "legacy/old", Reason: "migrating"}}
 
 	baseFiles := []model.SourceFile{
@@ -205,10 +207,20 @@ func TestRatchetDiffGrandfathersOldDebtAndBlocksGrowth(t *testing.T) {
 		t.Fatalf("unchanged legacy debt should pass diff, got %+v", v)
 	}
 
-	// Growing frozen path + growing over-cap file both fail!
-	headFiles := []model.SourceFile{
+	// Small bugfix within per-PR slack (+5 lines) passes cleanly!
+	smallFixFiles := []model.SourceFile{
 		{Path: "legacy/old/a.ts", Data: []byte(strings.Repeat("export const x = 1;\n", 15))},
 		{Path: "src/big.py", Data: []byte(strings.Repeat("x = 1\n", 65))},
+	}
+	if v := analyze.Diff(baseRep, analyze.Analyze(smallFixFiles, cfg), cfg); len(v) != 0 {
+		t.Fatalf("small bugfix within slack should pass diff, got %+v", v)
+	}
+
+	// Growing frozen path (>10) + growing over-cap file (>20) + brand-new big file (>50) all fail!
+	headFiles := []model.SourceFile{
+		{Path: "legacy/old/a.ts", Data: []byte(strings.Repeat("export const x = 1;\n", 25))},
+		{Path: "src/big.py", Data: []byte(strings.Repeat("x = 1\n", 90))},
+		{Path: "src/brandnew.py", Data: []byte(strings.Repeat("y = 1\n", 55))},
 	}
 	headRep := analyze.Analyze(headFiles, cfg)
 	viols := analyze.Diff(baseRep, headRep, cfg)
@@ -217,7 +229,10 @@ func TestRatchetDiffGrandfathersOldDebtAndBlocksGrowth(t *testing.T) {
 	}
 
 	// Waiver suppresses targeted violation cleanly.
-	cfg.Waivers = []config.Waiver{{Rule: "file-loc", Target: "src/big.py", Reason: "temporary"}}
+	cfg.Waivers = []config.Waiver{
+		{Rule: "file-loc", Target: "src/big.py", Reason: "temporary"},
+		{Rule: "file-loc", Target: "src/brandnew.py", Reason: "temporary"},
+	}
 	viols2 := analyze.Diff(baseRep, headRep, cfg)
 	if hasRule(viols2, "file-loc") || !hasRule(viols2, "freeze") {
 		t.Fatalf("expected waiver to suppress only file-loc, got %+v", viols2)
