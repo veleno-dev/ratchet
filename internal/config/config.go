@@ -1,14 +1,11 @@
 package config
 
 import (
-	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -20,6 +17,24 @@ type Caps struct {
 	FileLOC     int `json:"file_loc"`
 	TestOnlyLOC int `json:"test_only_loc"`
 	ParallelLOC int `json:"parallel_loc"`
+}
+
+type Slack struct {
+	FileLOC    int `json:"file_loc"`
+	CmdLOC     int `json:"cmd_loc"`
+	GodMethods int `json:"god_methods"`
+	FreezeLOC  int `json:"freeze_loc"`
+}
+
+type Window struct {
+	Commits      int `json:"commits"`
+	MaxAdded     int `json:"max_added"`
+	MinDelPct    int `json:"min_del_pct"`
+	FileGrowth   int `json:"file_growth"`
+	CmdGrowth    int `json:"cmd_growth"`
+	FreezeGrowth int `json:"freeze_growth"`
+	ChurnCommits int `json:"churn_commits"`
+	MaxNewDirs   int `json:"max_new_dirs"`
 }
 
 type FreezeRule struct {
@@ -39,18 +54,12 @@ type Waiver struct {
 	Reason string `json:"reason"`
 }
 
-type Slack struct {
-	FileLOC    int `json:"file_loc"`
-	CmdLOC     int `json:"cmd_loc"`
-	GodMethods int `json:"god_methods"`
-	FreezeLOC  int `json:"freeze_loc"`
-}
-
 type Config struct {
 	Version       int          `json:"version"`
 	Exclude       []string     `json:"exclude"`
 	Caps          Caps         `json:"caps"`
 	Slack         Slack        `json:"slack"`
+	Window        Window       `json:"window"`
 	Freeze        []FreezeRule `json:"freeze"`
 	ForbidImports []ImportRule `json:"forbid_imports"`
 	Waivers       []Waiver     `json:"waivers"`
@@ -73,6 +82,16 @@ func Default() Config {
 			CmdLOC:     60,
 			GodMethods: 3,
 			FreezeLOC:  15,
+		},
+		Window: Window{
+			Commits:      15,
+			MaxAdded:     8000,
+			MinDelPct:    10,
+			FileGrowth:   100,
+			CmdGrowth:    120,
+			FreezeGrowth: 30,
+			ChurnCommits: 4,
+			MaxNewDirs:   8,
 		},
 	}
 }
@@ -155,9 +174,7 @@ func MatchGlob(pattern, value string) bool {
 	if pattern == value {
 		return true
 	}
-	pSegs := strings.Split(pattern, "/")
-	vSegs := strings.Split(value, "/")
-	return matchSegs(pSegs, vSegs)
+	return matchSegs(strings.Split(pattern, "/"), strings.Split(value, "/"))
 }
 
 func matchSegs(p, v []string) bool {
@@ -183,268 +200,4 @@ func matchSegs(p, v []string) bool {
 		p, v = p[1:], v[1:]
 	}
 	return len(v) == 0
-}
-
-func stripComment(line string) string {
-	var inSingle, inDouble bool
-	for i := 0; i < len(line); i++ {
-		switch line[i] {
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
-			}
-		case '"':
-			if !inSingle && (i == 0 || line[i-1] != '\\') {
-				inDouble = !inDouble
-			}
-		case '#':
-			if !inSingle && !inDouble && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
-				return line[:i]
-			}
-		}
-	}
-	return line
-}
-
-func unquote(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 {
-		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
-			return s[1 : len(s)-1]
-		}
-	}
-	return s
-}
-
-func splitKV(s string) (string, string, bool) {
-	idx := strings.IndexByte(s, ':')
-	if idx <= 0 {
-		return "", "", false
-	}
-	return strings.TrimSpace(s[:idx]), strings.TrimSpace(s[idx+1:]), true
-}
-
-func parseYAML(data []byte, cfg *Config) error {
-	sc := bufio.NewScanner(strings.NewReader(string(data)))
-	section := ""
-	lineNo := 0
-	for sc.Scan() {
-		lineNo++
-		raw := strings.TrimRight(stripComment(sc.Text()), " \t\r")
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		indent := len(raw) - len(strings.TrimLeft(raw, " "))
-		if strings.HasPrefix(raw, "\t") {
-			return fmt.Errorf("line %d: tabs are not allowed in ratchet.yaml", lineNo)
-		}
-		trimmed := strings.TrimSpace(raw)
-
-		if indent == 0 {
-			k, v, ok := splitKV(trimmed)
-			if !ok {
-				return fmt.Errorf("line %d: expected key: value", lineNo)
-			}
-			section = k
-			switch k {
-			case "version":
-				n, err := strconv.Atoi(unquote(v))
-				if err != nil {
-					return fmt.Errorf("line %d: invalid version %q", lineNo, v)
-				}
-				cfg.Version = n
-			case "exclude", "caps", "slack", "freeze", "forbid_imports", "waivers":
-				if v != "" && v != "[]" && v != "{}" {
-					return fmt.Errorf("line %d: unexpected inline value for %s", lineNo, k)
-				}
-			default:
-				return fmt.Errorf("line %d: unknown top-level key %q", lineNo, k)
-			}
-			continue
-		}
-
-		switch section {
-		case "exclude":
-			if !strings.HasPrefix(trimmed, "- ") {
-				return fmt.Errorf("line %d: expected '- <glob>' under exclude", lineNo)
-			}
-			cfg.Exclude = append(cfg.Exclude, unquote(strings.TrimPrefix(trimmed, "- ")))
-
-		case "caps", "slack":
-			k, v, ok := splitKV(trimmed)
-			if !ok {
-				return fmt.Errorf("line %d: expected key: int under %s", lineNo, section)
-			}
-			n, err := strconv.Atoi(unquote(v))
-			if err != nil || n < 0 {
-				return fmt.Errorf("line %d: invalid integer %q for %s.%s", lineNo, v, section, k)
-			}
-			if section == "caps" {
-				err = setCap(&cfg.Caps, k, n)
-			} else {
-				err = setSlack(&cfg.Slack, k, n)
-			}
-			if err != nil {
-				return fmt.Errorf("line %d: %w", lineNo, err)
-			}
-
-		case "freeze":
-			if strings.HasPrefix(trimmed, "- ") {
-				item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
-				if k, v, ok := splitKV(item); ok {
-					cfg.Freeze = append(cfg.Freeze, FreezeRule{})
-					if err := setFreezeField(&cfg.Freeze[len(cfg.Freeze)-1], k, unquote(v)); err != nil {
-						return fmt.Errorf("line %d: %w", lineNo, err)
-					}
-				} else {
-					cfg.Freeze = append(cfg.Freeze, FreezeRule{Path: unquote(item)})
-				}
-			} else {
-				if len(cfg.Freeze) == 0 {
-					return fmt.Errorf("line %d: field before list item in freeze", lineNo)
-				}
-				k, v, ok := splitKV(trimmed)
-				if !ok {
-					return fmt.Errorf("line %d: expected key: value in freeze", lineNo)
-				}
-				if err := setFreezeField(&cfg.Freeze[len(cfg.Freeze)-1], k, unquote(v)); err != nil {
-					return fmt.Errorf("line %d: %w", lineNo, err)
-				}
-			}
-
-		case "forbid_imports":
-			if strings.HasPrefix(trimmed, "- ") {
-				cfg.ForbidImports = append(cfg.ForbidImports, ImportRule{})
-				item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
-				if item != "" {
-					k, v, ok := splitKV(item)
-					if !ok {
-						return fmt.Errorf("line %d: expected key: value in forbid_imports", lineNo)
-					}
-					if err := setImportField(&cfg.ForbidImports[len(cfg.ForbidImports)-1], k, unquote(v)); err != nil {
-						return fmt.Errorf("line %d: %w", lineNo, err)
-					}
-				}
-			} else {
-				if len(cfg.ForbidImports) == 0 {
-					return fmt.Errorf("line %d: field before list item in forbid_imports", lineNo)
-				}
-				k, v, ok := splitKV(trimmed)
-				if !ok {
-					return fmt.Errorf("line %d: expected key: value in forbid_imports", lineNo)
-				}
-				if err := setImportField(&cfg.ForbidImports[len(cfg.ForbidImports)-1], k, unquote(v)); err != nil {
-					return fmt.Errorf("line %d: %w", lineNo, err)
-				}
-			}
-
-		case "waivers":
-			if strings.HasPrefix(trimmed, "- ") {
-				cfg.Waivers = append(cfg.Waivers, Waiver{})
-				item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
-				if item != "" {
-					k, v, ok := splitKV(item)
-					if !ok {
-						return fmt.Errorf("line %d: expected key: value in waivers", lineNo)
-					}
-					if err := setWaiverField(&cfg.Waivers[len(cfg.Waivers)-1], k, unquote(v)); err != nil {
-						return fmt.Errorf("line %d: %w", lineNo, err)
-					}
-				}
-			} else {
-				if len(cfg.Waivers) == 0 {
-					return fmt.Errorf("line %d: field before list item in waivers", lineNo)
-				}
-				k, v, ok := splitKV(trimmed)
-				if !ok {
-					return fmt.Errorf("line %d: expected key: value in waivers", lineNo)
-				}
-				if err := setWaiverField(&cfg.Waivers[len(cfg.Waivers)-1], k, unquote(v)); err != nil {
-					return fmt.Errorf("line %d: %w", lineNo, err)
-				}
-			}
-
-		default:
-			return errors.New("unexpected indentation outside section")
-		}
-	}
-	return sc.Err()
-}
-
-func setCap(c *Caps, k string, n int) error {
-	switch k {
-	case "cmd_loc":
-		c.CmdLOC = n
-	case "cmd_methods":
-		c.CmdMethods = n
-	case "god_methods":
-		c.GodMethods = n
-	case "god_files":
-		c.GodFiles = n
-	case "file_loc":
-		c.FileLOC = n
-	case "test_only_loc":
-		c.TestOnlyLOC = n
-	case "parallel_loc":
-		c.ParallelLOC = n
-	default:
-		return fmt.Errorf("unknown cap %q", k)
-	}
-	return nil
-}
-
-func setSlack(s *Slack, k string, n int) error {
-	switch k {
-	case "file_loc":
-		s.FileLOC = n
-	case "cmd_loc":
-		s.CmdLOC = n
-	case "god_methods":
-		s.GodMethods = n
-	case "freeze_loc":
-		s.FreezeLOC = n
-	default:
-		return fmt.Errorf("unknown slack %q", k)
-	}
-	return nil
-}
-
-func setFreezeField(f *FreezeRule, k, v string) error {
-	switch k {
-	case "path":
-		f.Path = v
-	case "reason":
-		f.Reason = v
-	default:
-		return fmt.Errorf("unknown freeze field %q", k)
-	}
-	return nil
-}
-
-func setImportField(r *ImportRule, k, v string) error {
-	switch k {
-	case "from":
-		r.From = v
-	case "to":
-		r.To = v
-	case "reason":
-		r.Reason = v
-	default:
-		return fmt.Errorf("unknown forbid_imports field %q", k)
-	}
-	return nil
-}
-
-func setWaiverField(w *Waiver, k, v string) error {
-	switch k {
-	case "rule":
-		w.Rule = v
-	case "target":
-		w.Target = v
-	case "reason":
-		w.Reason = v
-	default:
-		return fmt.Errorf("unknown waivers field %q", k)
-	}
-	return nil
 }

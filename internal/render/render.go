@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/veleno-dev/ratchet/internal/analyze"
 	"github.com/veleno-dev/ratchet/internal/config"
 	"github.com/veleno-dev/ratchet/internal/model"
 )
@@ -262,6 +263,46 @@ func Replay(w io.Writer, format string, res ReplayResult) error {
 	fmt.Fprintf(w, "window total: +%d / -%d prod LOC (%d%% deletion)\n", res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
 	if res.BloatAlert {
 		fmt.Fprintf(w, "ALERT: %s\n", res.AlertReason)
+	}
+	return nil
+}
+
+func Window(w io.Writer, format string, rep analyze.WindowReport) error {
+	scope := fmt.Sprintf("last %d merges (%s..%s)", rep.Commits, rep.BaseSHA, rep.HeadSHA)
+	reverify := fmt.Sprintf("ratchet window --commits %d", rep.Commits)
+	switch format {
+	case "json":
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(struct {
+			Pass   bool                 `json:"pass"`
+			Window analyze.WindowReport `json:"window"`
+		}{
+			Pass:   len(rep.Violations) == 0,
+			Window: rep,
+		})
+	case "agent":
+		renderAgentList(w, scope, reverify, rep.Violations)
+		return nil
+	case "github":
+		renderGitHub(w, scope, reverify, rep.Violations)
+		return nil
+	}
+
+	fmt.Fprintf(w, "== ratchet window: %s ==\n", scope)
+	fmt.Fprintf(w, "prod LOC: %d -> %d (%+d) | +%d / -%d (%d%% deletion) | dirs: +%d / -%d\n",
+		rep.ProdLOCBase, rep.ProdLOCHead, rep.ProdLOCHead-rep.ProdLOCBase,
+		rep.Added, rep.Deleted, rep.DelPct, len(rep.NewDirs), len(rep.DeletedDirs))
+	if len(rep.Violations) == 0 {
+		fmt.Fprintln(w, "PASS: no cumulative bloat alert")
+		return nil
+	}
+	fmt.Fprintf(w, "FAIL: %d cumulative alert(s):\n", len(rep.Violations))
+	for _, v := range rep.Violations {
+		fmt.Fprintf(w, "  [%s] %s\n", v.Rule, v.Message)
+		if v.Fix != "" {
+			fmt.Fprintf(w, "    FIX: %s\n", v.Fix)
+		}
 	}
 	return nil
 }

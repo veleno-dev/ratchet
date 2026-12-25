@@ -31,6 +31,9 @@ ratchet diff --base origin/main --format github
 # Snapshot audit (fails on any threshold breach; great for dogfooding)
 ratchet scan .
 
+# Sliding-window cumulative bloat & churn check across last N merges
+ratchet window --commits 15 --format github
+
 # Git history velocity & deletion ratio (for periodic watchdog checks)
 ratchet replay --step 10 --limit 100 --format json .
 ```
@@ -75,6 +78,17 @@ slack:
   cmd_loc: 60
   god_methods: 3
   freeze_loc: 15
+
+# Sliding-window cumulative check (catches death-by-a-thousand-cuts across PRs)
+window:
+  commits: 15
+  max_added: 8000
+  min_del_pct: 10
+  file_growth: 100
+  cmd_growth: 120
+  freeze_growth: 30
+  churn_commits: 4
+  max_new_dirs: 8
 
 freeze:
   - path: "legacy/old-service"
