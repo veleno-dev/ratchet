@@ -10,6 +10,17 @@ Existing debt is grandfathered. Pull requests fail only when architectural debt 
 go install github.com/veleno-dev/ratchet/cmd/ratchet@latest
 ```
 
+## GitHub Action
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- uses: veleno-dev/ratchet@v0.1.0
+```
+
+Runs `ratchet diff --base origin/${{ github.base_ref }} --format github` on pull requests, emitting inline annotations and a `$GITHUB_STEP_SUMMARY` fix list for humans and agents.
+
 ## Commands
 
 ```sh

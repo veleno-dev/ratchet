@@ -17,9 +17,14 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - run: CGO_ENABLED=0 go build -o /tmp/ratchet ./cmd/ratchet
       - name: Dogfood scan
-        run: /tmp/ratchet scan .
+        uses: ./
+        with:
+          mode: scan
+          format: github
       - name: Ratchet diff on PR
         if: github.event_name == 'pull_request'
-        run: /tmp/ratchet diff --base "origin/${{ github.base_ref }}" --format github .
+        uses: ./
+        with:
+          mode: diff
+          format: github
