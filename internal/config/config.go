@@ -39,10 +39,18 @@ type Waiver struct {
 	Reason string `json:"reason"`
 }
 
+type Slack struct {
+	FileLOC    int `json:"file_loc"`
+	CmdLOC     int `json:"cmd_loc"`
+	GodMethods int `json:"god_methods"`
+	FreezeLOC  int `json:"freeze_loc"`
+}
+
 type Config struct {
 	Version       int          `json:"version"`
 	Exclude       []string     `json:"exclude"`
 	Caps          Caps         `json:"caps"`
+	Slack         Slack        `json:"slack"`
 	Freeze        []FreezeRule `json:"freeze"`
 	ForbidImports []ImportRule `json:"forbid_imports"`
 	Waivers       []Waiver     `json:"waivers"`
@@ -59,6 +67,12 @@ func Default() Config {
 			FileLOC:     800,
 			TestOnlyLOC: 150,
 			ParallelLOC: 150,
+		},
+		Slack: Slack{
+			FileLOC:    50,
+			CmdLOC:     60,
+			GodMethods: 3,
+			FreezeLOC:  15,
 		},
 	}
 }
@@ -239,7 +253,7 @@ func parseYAML(data []byte, cfg *Config) error {
 					return fmt.Errorf("line %d: invalid version %q", lineNo, v)
 				}
 				cfg.Version = n
-			case "exclude", "caps", "freeze", "forbid_imports", "waivers":
+			case "exclude", "caps", "slack", "freeze", "forbid_imports", "waivers":
 				if v != "" && v != "[]" && v != "{}" {
 					return fmt.Errorf("line %d: unexpected inline value for %s", lineNo, k)
 				}
@@ -256,16 +270,21 @@ func parseYAML(data []byte, cfg *Config) error {
 			}
 			cfg.Exclude = append(cfg.Exclude, unquote(strings.TrimPrefix(trimmed, "- ")))
 
-		case "caps":
+		case "caps", "slack":
 			k, v, ok := splitKV(trimmed)
 			if !ok {
-				return fmt.Errorf("line %d: expected key: int under caps", lineNo)
+				return fmt.Errorf("line %d: expected key: int under %s", lineNo, section)
 			}
 			n, err := strconv.Atoi(unquote(v))
 			if err != nil || n < 0 {
-				return fmt.Errorf("line %d: invalid integer %q for caps.%s", lineNo, v, k)
+				return fmt.Errorf("line %d: invalid integer %q for %s.%s", lineNo, v, section, k)
 			}
-			if err := setCap(&cfg.Caps, k, n); err != nil {
+			if section == "caps" {
+				err = setCap(&cfg.Caps, k, n)
+			} else {
+				err = setSlack(&cfg.Slack, k, n)
+			}
+			if err != nil {
 				return fmt.Errorf("line %d: %w", lineNo, err)
 			}
 
@@ -370,6 +389,22 @@ func setCap(c *Caps, k string, n int) error {
 		c.ParallelLOC = n
 	default:
 		return fmt.Errorf("unknown cap %q", k)
+	}
+	return nil
+}
+
+func setSlack(s *Slack, k string, n int) error {
+	switch k {
+	case "file_loc":
+		s.FileLOC = n
+	case "cmd_loc":
+		s.CmdLOC = n
+	case "god_methods":
+		s.GodMethods = n
+	case "freeze_loc":
+		s.FreezeLOC = n
+	default:
+		return fmt.Errorf("unknown slack %q", k)
 	}
 	return nil
 }
