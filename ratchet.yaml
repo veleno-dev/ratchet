@@ -1,0 +1,21 @@
+version: 1
+
+caps:
+  cmd_loc: 300
+  cmd_methods: 10
+  god_methods: 20
+  god_files: 3
+  file_loc: 450
+  test_only_loc: 100
+  parallel_loc: 100
+
+forbid_imports:
+  - from: "internal/model/**"
+    to: "internal/**"
+    reason: "model is the leaf IR package"
+  - from: "internal/config/**"
+    to: "internal/analyze/**"
+    reason: "config must not depend on analyze"
+  - from: "internal/lang/**"
+    to: "internal/analyze/**"
+    reason: "extractors must stay independent of analyzer"

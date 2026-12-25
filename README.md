@@ -1,0 +1,75 @@
+# ratchet
+
+Zero-dependency architectural bloat ratchet for **Go**, **TypeScript/JS**, and **Python**.
+
+Existing debt is grandfathered. Pull requests fail only when architectural debt grows, a frozen legacy path gains lines, or a new boundary violation is introduced.
+
+## Install
+
+```sh
+go install github.com/veleno-dev/ratchet/cmd/ratchet@latest
+```
+
+## Commands
+
+```sh
+# PR CI gate — fails only on regressions against base ref
+# Formats: text (default), json, agent (actionable fix list), github (annotations + step summary)
+ratchet diff --base origin/main --format github
+
+# Snapshot audit (fails on any threshold breach; great for dogfooding)
+ratchet scan .
+
+# Git history velocity & deletion ratio (for periodic watchdog checks)
+ratchet replay --step 10 --limit 100 --format json .
+```
+
+## Rules
+
+| Rule | Languages | What it blocks |
+|---|---|---|
+| `cmd-loc` | Go | `cmd/*` binary prod LOC above cap (default `1000`) |
+| `file-loc` | Go, TS, Py | Single prod file above cap (default `800`) |
+| `god-type` | Go, TS, Py | Struct/class above method/file cap (default `30` methods / `15` in `cmd/*`) |
+| `test-only-prod` | Go, TS, Py | Non-test type with `0` prod refs and `>0` test refs (`>=150` LOC) |
+| `parallel-impl` | Go, TS, Py | Sibling non-delegating implementations sharing `>=60%` of `>=5` methods (`>=150` LOC each) |
+| `unwired-pkg` | Go | `internal/*` package unreachable from any `main` package |
+| `freeze` | Go, TS, Py | Any prod LOC growth under a frozen legacy prefix |
+| `forbid-import` | Go, TS, Py | Forbidden import edge matching `from` -> `to` globs |
+| `zero-targets` | All | Fail-closed when zero source files are scanned |
+
+## Configuration (`ratchet.yaml`)
+
+Optional — works out of the box with defaults.
+
+```yaml
+version: 1
+
+exclude:
+  - "gen/**"
+
+caps:
+  cmd_loc: 1000
+  cmd_methods: 15
+  god_methods: 30
+  god_files: 4
+  file_loc: 800
+  test_only_loc: 150
+  parallel_loc: 150
+
+freeze:
+  - path: "legacy/old-service"
+    reason: "Migrating to v2"
+
+forbid_imports:
+  - from: "integrations/**"
+    to: "legacy/**"
+    reason: "Keep integrations isolated"
+
+waivers:
+  - rule: "file-loc"
+    target: "internal/engine/loop.go"
+    reason: "Tracked in split refactor"
+```
+
+Every waiver requires a non-empty `reason`.
