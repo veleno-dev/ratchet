@@ -1,0 +1,70 @@
+name: ratchet
+description: Architectural bloat ratchet for Go, TypeScript, and Python
+inputs:
+  mode:
+    description: Command mode (diff or scan)
+    required: false
+    default: diff
+  base:
+    description: Base git ref for diff mode
+    required: false
+    default: ""
+  head:
+    description: Head git ref for diff mode (empty = working tree)
+    required: false
+    default: ""
+  dir:
+    description: Target directory to check
+    required: false
+    default: "."
+  config:
+    description: Optional path to ratchet.yaml
+    required: false
+    default: ""
+  format:
+    description: Output format (github, agent, text, json)
+    required: false
+    default: github
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.4.0
+      with:
+        go-version: "1.24"
+        cache: false
+    - name: Build and run ratchet
+      shell: bash
+      env:
+        RATCHET_MODE: ${{ inputs.mode }}
+        RATCHET_BASE: ${{ inputs.base }}
+        RATCHET_HEAD: ${{ inputs.head }}
+        RATCHET_DIR: ${{ inputs.dir }}
+        RATCHET_CONFIG: ${{ inputs.config }}
+        RATCHET_FORMAT: ${{ inputs.format }}
+        GITHUB_BASE_REF: ${{ github.base_ref }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        BIN="$RUNNER_TEMP/ratchet-bin"
+        GOWORK=off CGO_ENABLED=0 go build -C "$ACTION_PATH" -o "$BIN" ./cmd/ratchet
+
+        args=("$RATCHET_MODE" --format "$RATCHET_FORMAT")
+        if [ -n "$RATCHET_CONFIG" ]; then
+          args+=(--config "$RATCHET_CONFIG")
+        fi
+        if [ "$RATCHET_MODE" = "diff" ]; then
+          base="$RATCHET_BASE"
+          if [ -z "$base" ] && [ -n "$GITHUB_BASE_REF" ]; then
+            base="origin/$GITHUB_BASE_REF"
+          fi
+          if [ -z "$base" ]; then
+            echo "ratchet action: 'base' input is required when github.base_ref is empty" >&2
+            exit 2
+          fi
+          args+=(--base "$base")
+          if [ -n "$RATCHET_HEAD" ]; then
+            args+=(--head "$RATCHET_HEAD")
+          fi
+        fi
+        args+=("$RATCHET_DIR")
+        "$BIN" "${args[@]}"
