@@ -17,7 +17,7 @@ import (
 	"github.com/veleno-dev/ratchet/internal/source"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -50,9 +50,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `ratchet — architectural bloat ratchet for Go, TypeScript, and Python
 
 Usage:
-  ratchet scan   [--ref <ref>] [--config <path>] [--format text|json|agent|github] [dir]
-  ratchet diff   --base <ref> [--head <ref>] [--freeze csv] [--config <path>] [--format text|json|agent|github] [dir]
-  ratchet window [--ref <ref>] [--commits N] [--since D] [--config <path>] [--format text|json|agent|github] [dir]
+  ratchet scan   [--ref <ref>] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
+  ratchet diff   --base <ref> [--head <ref>] [--freeze csv] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
+  ratchet window [--ref <ref>] [--commits N] [--since D] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
   ratchet replay [--ref <ref>] [--step N] [--limit N] [--check window] [--commits N] [--since D] [--ma N] [--name <label>] [--config <path>] [--format text|json|html] [dir]
   ratchet chart  [--out <file>] <replay1.json> [replay2.json ...]
   ratchet version`)
@@ -82,6 +82,7 @@ func cmdScan(args []string) int {
 	ref := fs.String("ref", "", "git ref to scan (default: working tree)")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	format := fs.String("format", "text", "output format: text, json, agent, or github")
+	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
 	fs.Parse(args)
 	dir := targetDir(fs)
 	cfg, err := config.Load(dir, *cfgPath)
@@ -98,10 +99,17 @@ func cmdScan(args []string) int {
 	if *ref != "" {
 		label = dir + "@" + *ref
 	}
-	if err := render.Scan(os.Stdout, *format, label, rep, viols, cfg); err != nil {
+	if err := render.Scan(os.Stdout, render.ScanInput{
+		Format:     *format,
+		Label:      label,
+		Report:     rep,
+		Violations: viols,
+		Config:     cfg,
+		FailOnWarn: *failOnWarn,
+	}); err != nil {
 		return die(err)
 	}
-	if len(viols) > 0 {
+	if model.ShouldFail(viols, *failOnWarn) {
 		return 1
 	}
 	return 0
@@ -114,6 +122,7 @@ func cmdDiff(args []string) int {
 	freezeCSV := fs.String("freeze", "", "extra comma-separated frozen path prefixes")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	format := fs.String("format", "text", "output format: text, json, agent, or github")
+	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
 	fs.Parse(args)
 	if *baseRef == "" {
 		return die(fmt.Errorf("diff: --base is required"))
@@ -143,10 +152,18 @@ func cmdDiff(args []string) int {
 	if headLabel == "" {
 		headLabel = "WORKTREE"
 	}
-	if err := render.Diff(os.Stdout, *format, *baseRef, headLabel, baseRep, headRep, viols); err != nil {
+	if err := render.Diff(os.Stdout, render.DiffInput{
+		Format:     *format,
+		BaseRef:    *baseRef,
+		HeadRef:    headLabel,
+		BaseReport: baseRep,
+		HeadReport: headRep,
+		Violations: viols,
+		FailOnWarn: *failOnWarn,
+	}); err != nil {
 		return die(err)
 	}
-	if len(viols) > 0 {
+	if model.ShouldFail(viols, *failOnWarn) {
 		return 1
 	}
 	return 0
@@ -159,14 +176,16 @@ func cmdWindow(args []string) int {
 	since := fs.String("since", "", "sliding window duration relative to ref (e.g. 14d, 2w, 72h)")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	format := fs.String("format", "text", "output format: text, json, agent, or github")
+	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
 	fs.Parse(args)
 	code, err := run.Window(os.Stdout, run.WindowOpts{
-		Dir:     targetDir(fs),
-		Ref:     *ref,
-		Commits: *commitsN,
-		Since:   *since,
-		Config:  *cfgPath,
-		Format:  *format,
+		Dir:        targetDir(fs),
+		Ref:        *ref,
+		Commits:    *commitsN,
+		Since:      *since,
+		Config:     *cfgPath,
+		Format:     *format,
+		FailOnWarn: *failOnWarn,
 	})
 	if err != nil {
 		return die(err)

@@ -78,7 +78,7 @@ func parseYAML(data []byte, cfg *Config) error {
 					return fmt.Errorf("line %d: invalid version %q", lineNo, v)
 				}
 				cfg.Version = n
-			case "exclude", "caps", "slack", "window", "freeze", "forbid_imports", "protect", "waivers":
+			case "exclude", "caps", "slack", "window", "quality", "freeze", "forbid_imports", "protect", "waivers":
 				if v != "" && v != "[]" && v != "{}" {
 					return fmt.Errorf("line %d: unexpected inline value for %s", lineNo, k)
 				}
@@ -120,6 +120,10 @@ func parseYAML(data []byte, cfg *Config) error {
 				return fmt.Errorf("line %d: %w", lineNo, err)
 			}
 
+		case "quality":
+			if err := parseQualityLine(&cfg.Quality, trimmed, lineNo); err != nil {
+				return err
+			}
 		case "freeze":
 			if err := parseFreezeLine(&cfg.Freeze, trimmed, lineNo); err != nil {
 				return err

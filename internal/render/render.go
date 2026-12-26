@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 
@@ -73,7 +72,34 @@ type ReplayResult struct {
 	FirstAlert       *ReplayFirstAlert `json:"first_alert,omitempty"`
 }
 
-func Scan(w io.Writer, format, label string, rep model.Report, viols []model.Violation, cfg config.Config) error {
+type ScanInput struct {
+	Format     string
+	Label      string
+	Report     model.Report
+	Violations []model.Violation
+	Config     config.Config
+	FailOnWarn bool
+}
+
+type DiffInput struct {
+	Format     string
+	BaseRef    string
+	HeadRef    string
+	BaseReport model.Report
+	HeadReport model.Report
+	Violations []model.Violation
+	FailOnWarn bool
+}
+
+func Scan(w io.Writer, in ScanInput) error {
+	format := in.Format
+	label := in.Label
+	rep := in.Report
+	viols := in.Violations
+	cfg := in.Config
+	failOnWarn := in.FailOnWarn
+	errors, warnings := model.CountBySeverity(viols)
+	pass := !model.ShouldFail(viols, failOnWarn)
 	switch format {
 	case "json":
 		enc := json.NewEncoder(w)
@@ -81,19 +107,23 @@ func Scan(w io.Writer, format, label string, rep model.Report, viols []model.Vio
 		return enc.Encode(struct {
 			Target     string            `json:"target"`
 			Pass       bool              `json:"pass"`
+			Errors     int               `json:"errors"`
+			Warnings   int               `json:"warnings"`
 			Report     model.Report      `json:"report"`
 			Violations []model.Violation `json:"violations"`
 		}{
 			Target:     label,
-			Pass:       len(viols) == 0,
+			Pass:       pass,
+			Errors:     errors,
+			Warnings:   warnings,
 			Report:     rep,
 			Violations: viols,
 		})
 	case "agent":
-		renderAgentList(w, fmt.Sprintf("scan %s", label), "ratchet scan .", viols)
+		renderAgentList(w, fmt.Sprintf("scan %s", label), "ratchet scan .", viols, failOnWarn)
 		return nil
 	case "github":
-		renderGitHub(w, fmt.Sprintf("scan %s", label), "ratchet scan .", viols)
+		renderGitHub(w, fmt.Sprintf("scan %s", label), "ratchet scan .", viols, failOnWarn)
 		return nil
 	}
 
@@ -110,6 +140,7 @@ func Scan(w io.Writer, format, label string, rep model.Report, viols []model.Vio
 	fmt.Fprintf(w, "== ratchet scan: %s ==\n", label)
 	fmt.Fprintf(w, "files: %d | prod LOC: %d%s | test LOC: %d | dirs: %d\n",
 		rep.FileCount, rep.ProdLOC, langStr, rep.TestLOC, len(rep.AllDirs))
+	renderFuncTail(w, rep.FuncTail)
 
 	if len(rep.CmdBins) > 0 {
 		var over []string
@@ -183,17 +214,23 @@ func Scan(w io.Writer, format, label string, rep model.Report, viols []model.Vio
 			fmt.Fprintf(w, "  [%s] %s\n", v.Rule, v.Message)
 		}
 	}
+	renderQualitySection(w, viols)
 
-	if len(viols) == 0 {
-		fmt.Fprintln(w, "\nPASS: 0 violations")
-	} else {
-		fmt.Fprintf(w, "\nFAIL: %d violation(s)\n", len(viols))
-	}
+	fmt.Fprintf(w, "\n%s\n", scanOutcomeLine(viols, failOnWarn))
 	return nil
 }
 
-func Diff(w io.Writer, format, baseRef, headRef string, baseRep, headRep model.Report, viols []model.Violation) error {
+func Diff(w io.Writer, in DiffInput) error {
+	format := in.Format
+	baseRef := in.BaseRef
+	headRef := in.HeadRef
+	baseRep := in.BaseReport
+	headRep := in.HeadReport
+	viols := in.Violations
+	failOnWarn := in.FailOnWarn
 	reverify := fmt.Sprintf("ratchet diff --base %s", baseRef)
+	errors, warnings := model.CountBySeverity(viols)
+	pass := !model.ShouldFail(viols, failOnWarn)
 	switch format {
 	case "json":
 		enc := json.NewEncoder(w)
@@ -202,20 +239,24 @@ func Diff(w io.Writer, format, baseRef, headRef string, baseRep, headRep model.R
 			Base       string            `json:"base"`
 			Head       string            `json:"head"`
 			Pass       bool              `json:"pass"`
+			Errors     int               `json:"errors"`
+			Warnings   int               `json:"warnings"`
 			ProdLOC    [2]int            `json:"prod_loc"`
 			Violations []model.Violation `json:"violations"`
 		}{
 			Base:       baseRef,
 			Head:       headRef,
-			Pass:       len(viols) == 0,
+			Pass:       pass,
+			Errors:     errors,
+			Warnings:   warnings,
 			ProdLOC:    [2]int{baseRep.ProdLOC, headRep.ProdLOC},
 			Violations: viols,
 		})
 	case "agent":
-		renderAgentList(w, fmt.Sprintf("%s -> %s", baseRef, headRef), reverify, viols)
+		renderAgentList(w, fmt.Sprintf("%s -> %s", baseRef, headRef), reverify, viols, failOnWarn)
 		return nil
 	case "github":
-		renderGitHub(w, fmt.Sprintf("%s -> %s", baseRef, headRef), reverify, viols)
+		renderGitHub(w, fmt.Sprintf("%s -> %s", baseRef, headRef), reverify, viols, failOnWarn)
 		return nil
 	}
 
@@ -223,70 +264,9 @@ func Diff(w io.Writer, format, baseRef, headRef string, baseRep, headRep model.R
 	fmt.Fprintf(w, "prod LOC: %d -> %d (%+d) | dirs: %d -> %d (%+d)\n",
 		baseRep.ProdLOC, headRep.ProdLOC, headRep.ProdLOC-baseRep.ProdLOC,
 		len(baseRep.AllDirs), len(headRep.AllDirs), len(headRep.AllDirs)-len(baseRep.AllDirs))
-	if len(viols) == 0 {
-		fmt.Fprintln(w, "PASS: no architectural regression")
-		return nil
-	}
-	fmt.Fprintf(w, "FAIL: %d regression(s):\n", len(viols))
-	for _, v := range viols {
-		fmt.Fprintf(w, "  [%s] %s\n", v.Rule, v.Message)
-		if v.Fix != "" {
-			fmt.Fprintf(w, "    FIX: %s\n", v.Fix)
-		}
-	}
+	fmt.Fprintln(w, diffOutcomeLine(viols, failOnWarn, "PASS: no architectural regression", "FAIL: %d regression(s):"))
+	renderViolationsText(w, viols)
 	return nil
-}
-
-func renderAgentList(w io.Writer, scope, reverify string, viols []model.Violation) {
-	if len(viols) == 0 {
-		fmt.Fprintf(w, "RATCHET PASS (%s)\n", scope)
-		return
-	}
-	fmt.Fprintf(w, "RATCHET FAIL (%d issue(s), %s)\n\n", len(viols), scope)
-	for i, v := range viols {
-		fmt.Fprintf(w, "%d. [%s] %s\n", i+1, v.Rule, v.Message)
-		if v.Fix != "" {
-			fmt.Fprintf(w, "   FIX: %s\n", v.Fix)
-		}
-	}
-	fmt.Fprintf(w, "\nRe-verify locally: %s\n", reverify)
-}
-
-func renderGitHub(w io.Writer, scope, reverify string, viols []model.Violation) {
-	for _, v := range viols {
-		text := v.Message
-		if v.Fix != "" {
-			text += " | FIX: " + v.Fix
-		}
-		if v.File != "" {
-			fmt.Fprintf(w, "::error file=%s,title=ratchet/%s::%s\n", v.File, v.Rule, escapeGH(text))
-		} else {
-			fmt.Fprintf(w, "::error title=ratchet/%s::%s\n", v.Rule, escapeGH(text))
-		}
-	}
-	renderAgentList(w, scope, reverify, viols)
-
-	if summaryPath := os.Getenv("GITHUB_STEP_SUMMARY"); summaryPath != "" {
-		if f, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-			defer f.Close()
-			if len(viols) == 0 {
-				fmt.Fprintf(f, "### ratchet: PASS (%s)\n", scope)
-			} else {
-				fmt.Fprintf(f, "### ratchet: FAIL — %d issue(s) to fix (%s)\n\n", len(viols), scope)
-				for i, v := range viols {
-					fmt.Fprintf(f, "%d. **`[%s]`** %s\n   - **Fix:** %s\n", i+1, v.Rule, v.Message, v.Fix)
-				}
-				fmt.Fprintf(f, "\nRe-verify locally: `%s`\n", reverify)
-			}
-		}
-	}
-}
-
-func escapeGH(s string) string {
-	s = strings.ReplaceAll(s, "%", "%25")
-	s = strings.ReplaceAll(s, "\r", "%0D")
-	s = strings.ReplaceAll(s, "\n", "%0A")
-	return s
 }
 
 func formatRuleCounts(m map[string]int) string {
@@ -382,7 +362,7 @@ func Replay(w io.Writer, format string, res ReplayResult) error {
 	return nil
 }
 
-func Window(w io.Writer, format string, rep analyze.WindowReport) error {
+func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn bool) error {
 	scope := fmt.Sprintf("last %d merges (%s..%s)", rep.Commits, rep.BaseSHA, rep.HeadSHA)
 	reverify := fmt.Sprintf("ratchet window --commits %d", rep.Commits)
 	if rep.Since != "" {
@@ -393,22 +373,28 @@ func Window(w io.Writer, format string, rep analyze.WindowReport) error {
 			reverify = fmt.Sprintf("ratchet window --since %s", rep.Since)
 		}
 	}
+	errors, warnings := model.CountBySeverity(rep.Violations)
+	pass := !model.ShouldFail(rep.Violations, failOnWarn)
 	switch format {
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(struct {
-			Pass   bool                 `json:"pass"`
-			Window analyze.WindowReport `json:"window"`
+			Pass     bool                 `json:"pass"`
+			Errors   int                  `json:"errors"`
+			Warnings int                  `json:"warnings"`
+			Window   analyze.WindowReport `json:"window"`
 		}{
-			Pass:   len(rep.Violations) == 0,
-			Window: rep,
+			Pass:     pass,
+			Errors:   errors,
+			Warnings: warnings,
+			Window:   rep,
 		})
 	case "agent":
-		renderAgentList(w, scope, reverify, rep.Violations)
+		renderAgentList(w, scope, reverify, rep.Violations, failOnWarn)
 		return nil
 	case "github":
-		renderGitHub(w, scope, reverify, rep.Violations)
+		renderGitHub(w, scope, reverify, rep.Violations, failOnWarn)
 		return nil
 	}
 
@@ -416,17 +402,8 @@ func Window(w io.Writer, format string, rep analyze.WindowReport) error {
 	fmt.Fprintf(w, "prod LOC: %d -> %d (%+d) | +%d / -%d (%d%% deletion) | dirs: +%d / -%d\n",
 		rep.ProdLOCBase, rep.ProdLOCHead, rep.ProdLOCHead-rep.ProdLOCBase,
 		rep.Added, rep.Deleted, rep.DelPct, len(rep.NewDirs), len(rep.DeletedDirs))
-	if len(rep.Violations) == 0 {
-		fmt.Fprintln(w, "PASS: no cumulative bloat alert")
-		return nil
-	}
-	fmt.Fprintf(w, "FAIL: %d cumulative alert(s):\n", len(rep.Violations))
-	for _, v := range rep.Violations {
-		fmt.Fprintf(w, "  [%s] %s\n", v.Rule, v.Message)
-		if v.Fix != "" {
-			fmt.Fprintf(w, "    FIX: %s\n", v.Fix)
-		}
-	}
+	fmt.Fprintln(w, diffOutcomeLine(rep.Violations, failOnWarn, "PASS: no cumulative bloat alert", "FAIL: %d cumulative alert(s):"))
+	renderViolationsText(w, rep.Violations)
 	return nil
 }
 

@@ -31,8 +31,21 @@ type GoResult struct {
 	ImportsGraph map[string]map[string]bool
 	TestImports  map[string]bool
 	Types        map[string]*GoType
-	Delegates    map[string]map[string]bool // pkgPath.A -> set of B
-	ImportEdges  []GoImportEdge
+	Delegates       map[string]map[string]bool // pkgPath.A -> set of B
+	ImportEdges     []GoImportEdge
+	QualityFindings []model.QualityFinding
+	FuncMetrics     []model.FuncMetric
+}
+
+type goParsedFile struct {
+	relPath string
+	relDir  string
+	pkgPath string
+	pkgName string
+	isTest  bool
+	fset    *token.FileSet
+	ast     *ast.File
+	imports []string
 }
 
 type GoType struct {
@@ -153,16 +166,7 @@ func ExtractGo(files []model.SourceFile) GoResult {
 		return ts
 	}
 
-	type parsedFile struct {
-		relPath string
-		relDir  string
-		pkgPath string
-		pkgName string
-		isTest  bool
-		ast     *ast.File
-		imports []string
-	}
-	var parsed []parsedFile
+	var parsed []goParsedFile
 	factoryToType := map[string]map[string]string{}
 
 	for _, sf := range files {
@@ -186,12 +190,13 @@ func ExtractGo(files []model.SourceFile) GoResult {
 				res.TestImports[v] = true
 			}
 		}
-		parsed = append(parsed, parsedFile{
+		parsed = append(parsed, goParsedFile{
 			relPath: sf.Path,
 			relDir:  relDir,
 			pkgPath: pkgPath,
 			pkgName: af.Name.Name,
 			isTest:  isTest,
+			fset:    fset,
 			ast:     af,
 			imports: imps,
 		})
@@ -398,5 +403,6 @@ func ExtractGo(files []model.SourceFile) GoResult {
 		}
 	}
 
+	extractGoQuality(parsed, &res)
 	return res
 }

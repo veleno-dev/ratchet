@@ -67,12 +67,105 @@ type Waiver struct {
 	Reason string `json:"reason"`
 }
 
+type Quality struct {
+	Mode               string `json:"mode"`
+	ForbiddenSuffix    string `json:"forbidden_suffix,omitempty"`
+	TestName           string `json:"test_name,omitempty"`
+	TelescopingWrapper string `json:"telescoping_wrapper,omitempty"`
+	FileHygiene        string `json:"file_hygiene,omitempty"`
+	CodeGolf           string `json:"code_golf,omitempty"`
+	FuncComplexity     string `json:"func_complexity,omitempty"`
+	FuncParams         string `json:"func_params,omitempty"`
+	FuncTail           string `json:"func_tail,omitempty"`
+	MaxTestChars       int    `json:"max_test_chars"`
+	MaxTestWords       int    `json:"max_test_words"`
+	MaxTestRunWords    int    `json:"max_test_run_words"`
+	MaxCognitive       int    `json:"max_cognitive"`
+	MaxParams          int    `json:"max_params"`
+	NewFuncLOC         int    `json:"new_func_loc"`
+	TailMinFuncs       int    `json:"tail_min_funcs"`
+}
+
+func (q Quality) RuleMode(rule string) string {
+	var override string
+	switch rule {
+	case "forbidden-suffix":
+		override = q.ForbiddenSuffix
+	case "test-name":
+		override = q.TestName
+	case "telescoping-wrapper":
+		override = q.TelescopingWrapper
+	case "file-hygiene":
+		override = q.FileHygiene
+	case "code-golf":
+		override = q.CodeGolf
+	case "func-complexity":
+		override = q.FuncComplexity
+	case "func-params":
+		override = q.FuncParams
+	case "func-tail":
+		override = q.FuncTail
+	}
+	if override != "" {
+		return override
+	}
+	if q.Mode != "" {
+		return q.Mode
+	}
+	return "warn"
+}
+
+func validQualityMode(mode string) bool {
+	return mode == "" || mode == "off" || mode == "warn" || mode == "error"
+}
+
+func (q Quality) Validate() error {
+	modes := []struct {
+		name  string
+		value string
+	}{
+		{"quality.mode", q.Mode},
+		{"quality.forbidden_suffix", q.ForbiddenSuffix},
+		{"quality.test_name", q.TestName},
+		{"quality.telescoping_wrapper", q.TelescopingWrapper},
+		{"quality.file_hygiene", q.FileHygiene},
+		{"quality.code_golf", q.CodeGolf},
+		{"quality.func_complexity", q.FuncComplexity},
+		{"quality.func_params", q.FuncParams},
+		{"quality.func_tail", q.FuncTail},
+	}
+	for _, field := range modes {
+		if !validQualityMode(field.value) {
+			return fmt.Errorf("%s: invalid mode %q (expected off, warn, or error)", field.name, field.value)
+		}
+	}
+	thresholds := []struct {
+		name  string
+		value int
+	}{
+		{"quality.max_test_chars", q.MaxTestChars},
+		{"quality.max_test_words", q.MaxTestWords},
+		{"quality.max_test_run_words", q.MaxTestRunWords},
+		{"quality.max_cognitive", q.MaxCognitive},
+		{"quality.max_params", q.MaxParams},
+		{"quality.new_func_loc", q.NewFuncLOC},
+		{"quality.tail_min_funcs", q.TailMinFuncs},
+	}
+	for _, field := range thresholds {
+		if field.value < 0 {
+			return fmt.Errorf("%s: must be non-negative, got %d", field.name, field.value)
+		}
+	}
+	return nil
+}
+
 type Config struct {
 	Version       int           `json:"version"`
 	Exclude       []string      `json:"exclude"`
 	Caps          Caps          `json:"caps"`
 	Slack         Slack         `json:"slack"`
 	Window        Window        `json:"window"`
+	Quality       Quality       `json:"quality"`
 	Freeze        []FreezeRule  `json:"freeze"`
 	ForbidImports []ImportRule  `json:"forbid_imports"`
 	Protect       []ProtectRule `json:"protect"`
@@ -107,6 +200,16 @@ func Default() Config {
 			ChurnCommits: 4,
 			MaxNewDirs:   8,
 			GodMethods:   6,
+		},
+		Quality: Quality{
+			Mode:            "warn",
+			MaxTestChars:    50,
+			MaxTestWords:    7,
+			MaxTestRunWords: 5,
+			MaxCognitive:    18,
+			MaxParams:       5,
+			NewFuncLOC:      90,
+			TailMinFuncs:    20,
 		},
 	}
 }
@@ -195,6 +298,9 @@ func (c *Config) Validate() error {
 		if _, err := ParseDuration(c.Window.Since); err != nil {
 			return fmt.Errorf("window.since: %w", err)
 		}
+	}
+	if err := c.Quality.Validate(); err != nil {
+		return err
 	}
 	for i, f := range c.Freeze {
 		if strings.TrimSpace(f.Path) == "" {

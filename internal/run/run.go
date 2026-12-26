@@ -15,12 +15,13 @@ import (
 )
 
 type WindowOpts struct {
-	Dir     string
-	Ref     string
-	Commits int
-	Since   string
-	Config  string
-	Format  string
+	Dir        string
+	Ref        string
+	Commits    int
+	Since      string
+	Config     string
+	Format     string
+	FailOnWarn bool
 }
 
 type ReplayOpts struct {
@@ -115,10 +116,10 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 		},
 		cfg,
 	)
-	if err := render.Window(out, opts.Format, wrep); err != nil {
+	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
 		return 2, err
 	}
-	if len(wrep.Violations) > 0 {
+	if model.ShouldFail(wrep.Violations, opts.FailOnWarn) {
 		return 1, nil
 	}
 	return 0, nil
@@ -243,7 +244,7 @@ func Replay(out io.Writer, opts ReplayOpts) (int, error) {
 				}, cfg)
 				pt.BaseSHA = shortSHA(baseSHA)
 				pt.WinCommits = count
-				if len(wrep.Violations) == 0 {
+				if !model.ShouldFail(wrep.Violations, false) {
 					pt.Status = "PASS"
 				} else {
 					pt.Status = "ALERT"

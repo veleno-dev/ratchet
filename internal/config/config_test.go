@@ -219,3 +219,73 @@ protect:
 		t.Fatalf("unexpected trailing comma allow_files: %+v", tCfg.Protect[0].AllowFiles)
 	}
 }
+
+func TestQualityYAML_DefaultsAndOverrides(t *testing.T) {
+	def := Default().Quality
+	if def.Mode != "warn" || def.MaxTestChars != 50 || def.MaxTestWords != 7 || def.MaxTestRunWords != 5 || def.MaxCognitive != 18 || def.MaxParams != 5 || def.NewFuncLOC != 90 || def.TailMinFuncs != 20 {
+		t.Fatalf("unexpected quality defaults: %+v", def)
+	}
+
+	dir := t.TempDir()
+	yamlText := `
+version: 1
+quality:
+  mode: "error"
+  test_name: "warn"
+  func_tail: "off"
+  max_cognitive: 12
+  new_func_loc: 60
+`
+	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(yamlText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir, "")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	cases := []struct {
+		rule string
+		want string
+	}{
+		{"forbidden-suffix", "error"},
+		{"test-name", "warn"},
+		{"telescoping-wrapper", "error"},
+		{"file-hygiene", "error"},
+		{"code-golf", "error"},
+		{"func-complexity", "error"},
+		{"func-params", "error"},
+		{"func-tail", "off"},
+	}
+	for _, tc := range cases {
+		if got := cfg.Quality.RuleMode(tc.rule); got != tc.want {
+			t.Errorf("RuleMode(%q) = %q, want %q", tc.rule, got, tc.want)
+		}
+	}
+	if cfg.Quality.MaxCognitive != 12 || cfg.Quality.NewFuncLOC != 60 || cfg.Quality.MaxParams != 5 {
+		t.Fatalf("unexpected quality thresholds: %+v", cfg.Quality)
+	}
+}
+
+func TestQualityYAML_InvalidModeRejected(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"bad global mode", "version: 1\nquality:\n  mode: \"strict\"\n", "quality.mode"},
+		{"bad rule mode", "version: 1\nquality:\n  func_params: \"fatal\"\n", "quality.func_params"},
+		{"negative threshold", "version: 1\nquality:\n  max_params: -1\n", "quality.max_params"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(tc.yaml), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(dir, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
