@@ -238,3 +238,103 @@ func TestRatchetDiffGrandfathersOldDebtAndBlocksGrowth(t *testing.T) {
 		t.Fatalf("expected waiver to suppress only file-loc, got %+v", viols2)
 	}
 }
+
+func genGDScript(className string, methods int, bodyLines int) string {
+	var b strings.Builder
+	if className != "" {
+		fmt.Fprintf(&b, "class_name %s\n", className)
+	}
+	b.WriteString("extends Node\n")
+	b.WriteString("# func ignored_comment():\n")
+	for i := 0; i < methods; i++ {
+		if i == methods-1 {
+			fmt.Fprintf(&b, "static func m%d():\n", i)
+		} else {
+			fmt.Fprintf(&b, "func m%d():\n", i)
+		}
+		for l := 0; l < bodyLines; l++ {
+			b.WriteString("\tvar v = 1\n")
+		}
+	}
+	return b.String()
+}
+
+func TestGDScriptAndCPP(t *testing.T) {
+	cfg := config.Default()
+	cfg.Caps.GodMethods = 8
+	cfg.Caps.FileLOC = 30
+
+	gdProd := genGDScript("PlayerController", 8, 3) // >30 LOC, 8 methods
+	gdTest := "extends Node\nfunc test_jump():\n\tvar x = 1\n"
+	gdTest2 := "extends Node\nfunc check():\n\tvar y = 2\n"
+	cppProd := "int add(int a, int b) {\n    return a + b;\n}\n"
+	hProd := "#pragma once\nint add(int a, int b);\n"
+	cppTest := "int main() {\n    return 0;\n}\n"
+
+	files := []model.SourceFile{
+		{Path: "scripts/player.gd", Data: []byte(gdProd)},
+		{Path: "scripts/test_player.gd", Data: []byte(gdTest)},
+		{Path: "scripts/player_test.gd", Data: []byte(gdTest2)},
+		{Path: "native/math.cpp", Data: []byte(cppProd)},
+		{Path: "native/math.h", Data: []byte(hProd)},
+		{Path: "native/math_test.cpp", Data: []byte(cppTest)},
+	}
+
+	rep := analyze.Analyze(files, cfg)
+	viols := analyze.ScanViolations(rep, cfg)
+
+	if rep.ProdLOCByLang[model.LangGD] != 35 {
+		t.Errorf("got GD prod LOC %d, want 35", rep.ProdLOCByLang[model.LangGD])
+	}
+	if rep.ProdLOCByLang[model.LangCPP] != 5 {
+		t.Errorf("got CPP prod LOC %d, want 5", rep.ProdLOCByLang[model.LangCPP])
+	}
+	if rep.TestLOC != 9 {
+		t.Errorf("got test LOC %d, want 9", rep.TestLOC)
+	}
+	if rep.DirLOC["scripts"] != 35 || rep.DirLOC["native"] != 5 {
+		t.Errorf("unexpected DirLOC: %+v", rep.DirLOC)
+	}
+	if !hasRule(viols, "file-loc") {
+		t.Errorf("expected file-loc violation, got %+v", viols)
+	}
+	if !hasRule(viols, "god-type") {
+		t.Errorf("expected god-type violation, got %+v", viols)
+	}
+	if len(rep.GodTypes) != 1 || rep.GodTypes[0].Name != "PlayerController" || rep.GodTypes[0].Lang != model.LangGD {
+		t.Errorf("unexpected GodTypes: %+v", rep.GodTypes)
+	}
+}
+
+func TestGDScriptLifecycleHooksAndDoubleSpaceFunc(t *testing.T) {
+	cfg := config.Default()
+	cfg.Caps.ParallelLOC = 100
+	cfg.Caps.GodMethods = 3
+
+	hookScript := func(className string, extra string) string {
+		var b strings.Builder
+		fmt.Fprintf(&b, "class_name %s\nextends Node\n", className)
+		for _, hook := range []string{"_ready", "_process", "_physics_process", "_input", "_unhandled_input"} {
+			fmt.Fprintf(&b, "func %s():\n", hook)
+			for i := 0; i < 30; i++ {
+				b.WriteString("\tvar v = 1\n")
+			}
+		}
+		b.WriteString(extra)
+		return b.String()
+	}
+
+	files := []model.SourceFile{
+		{Path: "scripts/player.gd", Data: []byte(hookScript("Player", ""))},
+		{Path: "scripts/enemy.gd", Data: []byte(hookScript("Enemy", ""))},
+		{Path: "scripts/spaced.gd", Data: []byte("class_name Spaced\nextends Node\nfunc  foo():\n\tpass\nfunc  bar():\n\tpass\nstatic func  baz():\n\tpass\n")},
+	}
+
+	rep := analyze.Analyze(files, cfg)
+	if len(rep.Parallels) != 0 {
+		t.Errorf("expected 0 parallel-impl for Godot lifecycle hooks, got %+v", rep.Parallels)
+	}
+	if len(rep.GodTypes) != 1 || rep.GodTypes[0].Name != "Spaced" || rep.GodTypes[0].Methods != 3 {
+		t.Errorf("expected only Spaced with 3 double-spaced methods, got %+v", rep.GodTypes)
+	}
+}

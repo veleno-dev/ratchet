@@ -344,6 +344,8 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 
 	analyzeScriptLang(lang.ExtractPy(files), model.LangPy)
 	analyzeScriptLang(lang.ExtractTS(files), model.LangTS)
+	analyzeScriptLang(lang.ExtractGD(files), model.LangGD)
+	analyzeScriptLang(lang.ExtractCPP(files), model.LangCPP)
 
 	for d := range allDirs {
 		rep.AllDirs = append(rep.AllDirs, d)

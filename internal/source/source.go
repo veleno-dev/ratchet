@@ -66,6 +66,12 @@ func DetectLang(p string) (model.Lang, bool) {
 		return model.LangTS, true
 	case strings.HasSuffix(base, ".py"):
 		return model.LangPy, true
+	case strings.HasSuffix(base, ".gd"):
+		return model.LangGD, true
+	case strings.HasSuffix(base, ".c"), strings.HasSuffix(base, ".h"),
+		strings.HasSuffix(base, ".cpp"), strings.HasSuffix(base, ".cc"),
+		strings.HasSuffix(base, ".cxx"), strings.HasSuffix(base, ".hpp"):
+		return model.LangCPP, true
 	default:
 		return "", false
 	}
@@ -104,6 +110,14 @@ func IsTestFile(p string) bool {
 		if strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || base == "conftest.py" {
 			return true
 		}
+	}
+	if strings.HasSuffix(base, ".gd") {
+		if strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.gd") {
+			return true
+		}
+	}
+	if strings.HasSuffix(base, "_test.cpp") || strings.HasSuffix(base, "_test.cc") {
+		return true
 	}
 	return false
 }
