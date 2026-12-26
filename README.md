@@ -59,6 +59,9 @@ ratchet replay --check window --since 14d --step 10 --limit 0 .
 | `parallel-impl` | Go, TS, Py | Sibling non-delegating implementations sharing `>=60%` of `>=5` methods (`>=150` LOC each) |
 | `unwired-pkg` | Go | `internal/*` package unreachable from any `main` package |
 | `freeze` | Go, TS, Py | Any prod LOC growth under a frozen legacy prefix |
+| `protect-file` | Go, TS, Py | Disallowed prod file outside `allow_files` in a protected scope (zero slack) |
+| `protect-files` | Go, TS, Py | Prod file count exceeding `max_files` in a protected scope (zero slack) |
+| `protect-loc` | Go, TS, Py | Prod LOC exceeding `max_loc` in a protected scope (zero slack) |
 | `forbid-import` | Go, TS, Py | Forbidden import edge matching `from` -> `to` globs |
 | `zero-targets` | All | Fail-closed when zero source files are scanned |
 
@@ -110,6 +113,20 @@ forbid_imports:
   - from: "integrations/**"
     to: "legacy/**"
     reason: "Keep integrations isolated"
+
+protect:
+  - path: "cmd/*"
+    allow_files: ["main.go"]
+    max_files: 1
+    max_loc: 300
+    reason: "Keep cmd entrypoints thin"
+  - path: "internal/core"
+    allow_files:
+      - "engine.go"
+      - "types.go"
+    max_files: 2
+    max_loc: 400
+    reason: "Lock core package size"
 
 waivers:
   - rule: "file-loc"

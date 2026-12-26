@@ -171,6 +171,19 @@ func Scan(w io.Writer, format, label string, rep model.Report, viols []model.Vio
 		}
 	}
 
+	var protectViols []model.Violation
+	for _, v := range viols {
+		if strings.HasPrefix(v.Rule, "protect-") {
+			protectViols = append(protectViols, v)
+		}
+	}
+	if len(protectViols) > 0 {
+		fmt.Fprintf(w, "\n[protect] (%d)\n", len(protectViols))
+		for _, v := range protectViols {
+			fmt.Fprintf(w, "  [%s] %s\n", v.Rule, v.Message)
+		}
+	}
+
 	if len(viols) == 0 {
 		fmt.Fprintln(w, "\nPASS: 0 violations")
 	} else {

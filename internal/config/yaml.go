@@ -49,6 +49,8 @@ func parseYAML(data []byte, cfg *Config) error {
 	sc := bufio.NewScanner(strings.NewReader(string(data)))
 	section := ""
 	lineNo := 0
+	var inAllowFiles bool
+	var protectItemIndent int
 	for sc.Scan() {
 		lineNo++
 		raw := strings.TrimRight(stripComment(sc.Text()), " \t\r")
@@ -62,6 +64,8 @@ func parseYAML(data []byte, cfg *Config) error {
 		trimmed := strings.TrimSpace(raw)
 
 		if indent == 0 {
+			inAllowFiles = false
+			protectItemIndent = 0
 			k, v, ok := splitKV(trimmed)
 			if !ok {
 				return fmt.Errorf("line %d: expected key: value", lineNo)
@@ -74,7 +78,7 @@ func parseYAML(data []byte, cfg *Config) error {
 					return fmt.Errorf("line %d: invalid version %q", lineNo, v)
 				}
 				cfg.Version = n
-			case "exclude", "caps", "slack", "window", "freeze", "forbid_imports", "waivers":
+			case "exclude", "caps", "slack", "window", "freeze", "forbid_imports", "protect", "waivers":
 				if v != "" && v != "[]" && v != "{}" {
 					return fmt.Errorf("line %d: unexpected inline value for %s", lineNo, k)
 				}
@@ -122,6 +126,10 @@ func parseYAML(data []byte, cfg *Config) error {
 			}
 		case "forbid_imports":
 			if err := parseImportLine(&cfg.ForbidImports, trimmed, lineNo); err != nil {
+				return err
+			}
+		case "protect":
+			if err := parseProtectLine(&cfg.Protect, trimmed, indent, &inAllowFiles, &protectItemIndent, lineNo); err != nil {
 				return err
 			}
 		case "waivers":
@@ -303,4 +311,115 @@ func setWaiverField(w *Waiver, k, v string, lineNo int) error {
 		return fmt.Errorf("line %d: unknown waivers field %q", lineNo, k)
 	}
 	return nil
+}
+
+func parseProtectLine(list *[]ProtectRule, trimmed string, indent int, inAllowFiles *bool, itemIndent *int, lineNo int) error {
+	if strings.HasPrefix(trimmed, "- ") {
+		if *inAllowFiles && indent > *itemIndent && len(*list) > 0 {
+			item := unquote(strings.TrimPrefix(trimmed, "- "))
+			cur := &(*list)[len(*list)-1]
+			cur.AllowFiles = append(cur.AllowFiles, item)
+			return nil
+		}
+		*inAllowFiles = false
+		*itemIndent = indent
+		*list = append(*list, ProtectRule{})
+		item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+		if item == "" {
+			return nil
+		}
+		k, v, ok := splitKV(item)
+		if !ok {
+			return fmt.Errorf("line %d: expected key: value in protect", lineNo)
+		}
+		return setProtectField(&(*list)[len(*list)-1], k, v, inAllowFiles, lineNo)
+	}
+	*inAllowFiles = false
+	if len(*list) == 0 {
+		return fmt.Errorf("line %d: field before list item in protect", lineNo)
+	}
+	k, v, ok := splitKV(trimmed)
+	if !ok {
+		return fmt.Errorf("line %d: expected key: value in protect", lineNo)
+	}
+	return setProtectField(&(*list)[len(*list)-1], k, v, inAllowFiles, lineNo)
+}
+
+func setProtectField(p *ProtectRule, k, rawVal string, inAllowFiles *bool, lineNo int) error {
+	switch k {
+	case "path":
+		p.Path = unquote(rawVal)
+	case "reason":
+		p.Reason = unquote(rawVal)
+	case "allow_files":
+		v := strings.TrimSpace(rawVal)
+		if v == "" {
+			*inAllowFiles = true
+			return nil
+		}
+		items, err := parseInlineStringList(v)
+		if err != nil {
+			return fmt.Errorf("line %d: invalid allow_files: %w", lineNo, err)
+		}
+		p.AllowFiles = append(p.AllowFiles, items...)
+	case "max_files":
+		n, err := strconv.Atoi(unquote(rawVal))
+		if err != nil || n < 0 {
+			return fmt.Errorf("line %d: invalid integer %q for protect.max_files", lineNo, rawVal)
+		}
+		p.MaxFiles = n
+	case "max_loc":
+		n, err := strconv.Atoi(unquote(rawVal))
+		if err != nil || n < 0 {
+			return fmt.Errorf("line %d: invalid integer %q for protect.max_loc", lineNo, rawVal)
+		}
+		p.MaxLOC = n
+	default:
+		return fmt.Errorf("line %d: unknown protect field %q", lineNo, k)
+	}
+	return nil
+}
+
+func parseInlineStringList(s string) ([]string, error) {
+	if !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]") {
+		return nil, fmt.Errorf("expected inline list [...]")
+	}
+	inner := strings.TrimSpace(s[1 : len(s)-1])
+	if inner == "" {
+		return nil, nil
+	}
+	var out []string
+	var cur strings.Builder
+	var inSingle, inDouble bool
+	for i := 0; i < len(inner); i++ {
+		ch := inner[i]
+		switch ch {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+			cur.WriteByte(ch)
+		case '"':
+			if !inSingle && (i == 0 || inner[i-1] != '\\') {
+				inDouble = !inDouble
+			}
+			cur.WriteByte(ch)
+		case ',':
+			if !inSingle && !inDouble {
+				out = append(out, unquote(cur.String()))
+				cur.Reset()
+				continue
+			}
+			cur.WriteByte(ch)
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+	if inSingle || inDouble {
+		return nil, fmt.Errorf("unterminated quote in inline list")
+	}
+	if tail := strings.TrimSpace(cur.String()); tail != "" {
+		out = append(out, unquote(tail))
+	}
+	return out, nil
 }

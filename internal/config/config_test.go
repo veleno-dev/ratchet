@@ -146,3 +146,76 @@ func TestMatchGlob(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectYAMLAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	yamlText := `
+version: 1
+protect:
+  - path: "cmd/*"
+    allow_files: ["main.go", "ver.go"]
+    max_files: 2
+    max_loc: 300
+    reason: "keep thin"
+  - path: "internal/loop"
+    allow_files:
+      - "loop.go"
+      - "state.go"
+    max_files: 2
+    max_loc: 400
+`
+	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(yamlText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir, "")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if len(cfg.Protect) != 2 {
+		t.Fatalf("len(Protect) = %d, want 2", len(cfg.Protect))
+	}
+	r0 := cfg.Protect[0]
+	if r0.Path != "cmd/*" || len(r0.AllowFiles) != 2 || r0.AllowFiles[0] != "main.go" || r0.AllowFiles[1] != "ver.go" || r0.MaxFiles != 2 || r0.MaxLOC != 300 || r0.Reason != "keep thin" {
+		t.Fatalf("unexpected protect[0]: %+v", r0)
+	}
+	r1 := cfg.Protect[1]
+	if r1.Path != "internal/loop" || len(r1.AllowFiles) != 2 || r1.AllowFiles[0] != "loop.go" || r1.AllowFiles[1] != "state.go" || r1.MaxFiles != 2 || r1.MaxLOC != 400 {
+		t.Fatalf("unexpected protect[1]: %+v", r1)
+	}
+
+	invalid := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"empty path", "version: 1\nprotect:\n  - max_loc: 100\n", "path is required"},
+		{"slash-only path", "version: 1\nprotect:\n  - path: \"///\"\n    max_loc: 100\n", "slash-only"},
+		{"no constraints", "version: 1\nprotect:\n  - path: \"cmd/*\"\n", "at least one of allow_files, max_files, or max_loc"},
+		{"empty allow_files item", "version: 1\nprotect:\n  - path: \"cmd/*\"\n    allow_files: [\"main.go\", \"\"]\n", "must not be empty"},
+		{"unterminated quote", "version: 1\nprotect:\n  - path: \"cmd/*\"\n    allow_files: [\"main.go]\n", "unterminated quote"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(tc.yaml), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(dir, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+
+	// Trailing comma in inline allow_files is accepted without appending "".
+	trailingYAML := "version: 1\nprotect:\n  - path: \"cmd/*\"\n    allow_files: [\"main.go\",]\n"
+	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(trailingYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tCfg, err := Load(dir, "")
+	if err != nil {
+		t.Fatalf("trailing comma failed: %v", err)
+	}
+	if len(tCfg.Protect[0].AllowFiles) != 1 || tCfg.Protect[0].AllowFiles[0] != "main.go" {
+		t.Fatalf("unexpected trailing comma allow_files: %+v", tCfg.Protect[0].AllowFiles)
+	}
+}
