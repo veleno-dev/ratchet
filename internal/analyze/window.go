@@ -33,15 +33,16 @@ type WindowReport struct {
 	Commits          int               `json:"commits"`
 	RequestedCommits int               `json:"requested_commits,omitempty"`
 	Since            string            `json:"since,omitempty"`
-	Added       int               `json:"added"`
-	Deleted     int               `json:"deleted"`
-	DelPct      int               `json:"del_pct"`
-	ProdLOCBase int               `json:"prod_loc_base"`
-	ProdLOCHead int               `json:"prod_loc_head"`
-	NewDirs     []string          `json:"new_dirs"`
-	DeletedDirs []string          `json:"deleted_dirs"`
-	ChurnFiles  []ChurnFile       `json:"churn_files"`
-	Violations  []model.Violation `json:"violations"`
+	Added            int               `json:"added"`
+	Deleted          int               `json:"deleted"`
+	DelPct           int               `json:"del_pct"`
+	ProdLOCBase      int               `json:"prod_loc_base"`
+	ProdLOCHead      int               `json:"prod_loc_head"`
+	NewDirs          []string          `json:"new_dirs"`
+	DeletedDirs      []string          `json:"deleted_dirs"`
+	ChurnFiles       []ChurnFile       `json:"churn_files"`
+	Violations       []model.Violation `json:"violations"`
+	PRNote           string            `json:"pr_note,omitempty"`
 }
 
 func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config.Config) WindowReport {
@@ -79,13 +80,13 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 		Commits:          stats.Commits,
 		RequestedCommits: stats.RequestedCommits,
 		Since:            stats.Since,
-		Added:       stats.Added,
-		Deleted:     stats.Deleted,
-		DelPct:      delPct,
-		ProdLOCBase: baseRep.ProdLOC,
-		ProdLOCHead: headRep.ProdLOC,
-		NewDirs:     newDirs,
-		DeletedDirs: deletedDirs,
+		Added:            stats.Added,
+		Deleted:          stats.Deleted,
+		DelPct:           delPct,
+		ProdLOCBase:      baseRep.ProdLOC,
+		ProdLOCHead:      headRep.ProdLOC,
+		NewDirs:          newDirs,
+		DeletedDirs:      deletedDirs,
 	}
 
 	add := func(rule, target, file, msg, fix string, bVal, hVal int) {
@@ -184,4 +185,97 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 	}
 
 	return rep
+}
+
+type violationKey struct {
+	rule   string
+	target string
+}
+
+func errorViolationsByKey(viols []model.Violation) map[violationKey]model.Violation {
+	out := map[violationKey]model.Violation{}
+	for _, v := range viols {
+		if !v.IsWarning() {
+			out[violationKey{rule: v.Rule, target: v.Target}] = v
+		}
+	}
+	return out
+}
+
+func warningsOnly(viols []model.Violation) []model.Violation {
+	var out []model.Violation
+	for _, v := range viols {
+		if v.IsWarning() {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func errorWorsened(baseWin, headWin WindowReport, baseErrors, headErrors map[violationKey]model.Violation) bool {
+	baseNet := baseWin.Added - baseWin.Deleted
+	headNet := headWin.Added - headWin.Deleted
+	for key, headViolation := range headErrors {
+		baseViolation, exists := baseErrors[key]
+		if !exists {
+			return true
+		}
+		if key.rule == "window-bloat-budget" {
+			if headWin.DelPct < baseWin.DelPct || headNet > baseNet {
+				return true
+			}
+			continue
+		}
+		if headViolation.Head > baseViolation.Head {
+			return true
+		}
+	}
+	return false
+}
+
+func errorImproved(baseWin, headWin WindowReport, baseErrors, headErrors map[violationKey]model.Violation) bool {
+	baseNet := baseWin.Added - baseWin.Deleted
+	headNet := headWin.Added - headWin.Deleted
+	for key, baseViolation := range baseErrors {
+		headViolation, exists := headErrors[key]
+		if !exists {
+			return true
+		}
+		if key.rule == "window-bloat-budget" {
+			if headWin.DelPct > baseWin.DelPct && headNet < baseNet {
+				return true
+			}
+			continue
+		}
+		if headViolation.Head < baseViolation.Head {
+			return true
+		}
+	}
+	return false
+}
+
+// GateWindowPR evaluates a PR window report against the trunk base window so cleanup and non-prod PRs never deadlock on a red trunk.
+func GateWindowPR(baseWin, headWin WindowReport, prAdded, prDeleted int) (WindowReport, bool) {
+	headErrors := errorViolationsByKey(headWin.Violations)
+	if len(headErrors) == 0 {
+		return headWin, true
+	}
+	baseErrors := errorViolationsByKey(baseWin.Violations)
+	if len(baseErrors) == 0 {
+		return headWin, false
+	}
+	if errorWorsened(baseWin, headWin, baseErrors, headErrors) {
+		return headWin, false
+	}
+	if prAdded == 0 && prDeleted == 0 {
+		headWin.Violations = warningsOnly(headWin.Violations)
+		headWin.PRNote = "base window red, PR changes no prod code"
+		return headWin, true
+	}
+	if prDeleted > prAdded || errorImproved(baseWin, headWin, baseErrors, headErrors) {
+		headWin.Violations = warningsOnly(headWin.Violations)
+		headWin.PRNote = "base window red, PR strictly improved breached target / net-negative prod LOC"
+		return headWin, true
+	}
+	return headWin, false
 }

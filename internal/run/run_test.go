@@ -235,3 +235,141 @@ func TestWindow_FailOnWarn(t *testing.T) {
 			res.AlertCheckpoints, res.FirstAlert, res.Points[1].Status)
 	}
 }
+
+func TestWindow_PRGate(t *testing.T) {
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "-C", repo, "init", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	base := int64(1700000000)
+	day := int64(24 * 3600)
+
+	commitFiles(t, repo, map[string]string{
+		"ratchet.yaml":    "version: 1\ncaps:\n  file_loc: 20\n  cmd_loc: 20\nwindow:\n  commits: 5\n  file_growth: 100\n",
+		"go.mod":          "module example.com/app\n",
+		"cmd/app/main.go": "package main\nfunc main() {}\n",
+		"internal/a/a.go": "package a\n" + strings.Repeat("var x = 1\n", 5),
+	}, base)
+	// Trunk commit pushes internal/a/a.go over file_loc cap (6 -> 25), turning window red.
+	commitFiles(t, repo, map[string]string{
+		"internal/a/a.go": "package a\n" + strings.Repeat("var x = 1\n", 24),
+	}, base+day)
+
+	runGit := func(args ...string) {
+		t.Helper()
+		full := append([]string{"-C", repo}, args...)
+		if out, err := exec.Command("git", full...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// Non-prod PR (docs only) while trunk window is red -> PASS with PRNote.
+	runGit("checkout", "-q", "-b", "docs-pr")
+	commitFiles(t, repo, map[string]string{"README.md": "docs update\n"}, base+2*day)
+	var outBuf bytes.Buffer
+	code, err := Window(&outBuf, WindowOpts{Dir: repo, Base: "main", Head: "docs-pr", Format: "text"})
+	if err != nil || code != 0 || !strings.Contains(outBuf.String(), "base window red, PR changes no prod code") {
+		t.Fatalf("non-prod PR: code=%d err=%v\n%s", code, err, outBuf.String())
+	}
+
+	// Feature PR adding prod code while trunk window is red -> FAIL.
+	runGit("checkout", "-q", "-b", "feat-pr", "main")
+	commitFiles(t, repo, map[string]string{
+		"internal/b/b.go": "package b\n" + strings.Repeat("var y = 1\n", 5),
+	}, base+2*day)
+	outBuf.Reset()
+	code, err = Window(&outBuf, WindowOpts{Dir: repo, Base: "main", Head: "feat-pr", Format: "text"})
+	if err != nil || code != 1 {
+		t.Fatalf("feature PR on red trunk: want code=1, got code=%d err=%v\n%s", code, err, outBuf.String())
+	}
+
+	// Cleanup PR shrinking the breached file in working tree -> PASS with PRNote.
+	runGit("checkout", "-q", "main")
+	shrunk := "package a\n" + strings.Repeat("var x = 1\n", 21)
+	if err := os.WriteFile(filepath.Join(repo, "internal/a/a.go"), []byte(shrunk), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outBuf.Reset()
+	code, err = Window(&outBuf, WindowOpts{Dir: repo, Base: "main", Format: "json"})
+	if err != nil || code != 0 {
+		t.Fatalf("cleanup worktree PR: want code=0, got code=%d err=%v\n%s", code, err, outBuf.String())
+	}
+	var res struct {
+		Pass   bool `json:"pass"`
+		Errors int  `json:"errors"`
+		Window struct {
+			PRNote string `json:"pr_note"`
+		} `json:"window"`
+	}
+	if err := json.Unmarshal(outBuf.Bytes(), &res); err != nil {
+		t.Fatalf("json unmarshal: %v\n%s", err, outBuf.String())
+	}
+	if !res.Pass || res.Errors != 0 || !strings.Contains(res.Window.PRNote, "net-negative prod LOC") {
+		t.Fatalf("unexpected cleanup json result: %+v", res)
+	}
+
+	// Untracked new prod file on red trunk must FAIL local working-tree window --base.
+	if err := os.WriteFile(filepath.Join(repo, "internal/a/a.go"), []byte("package a\n"+strings.Repeat("var x = 1\n", 24)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	untrackedPath := filepath.Join(repo, "internal/a/untracked.go")
+	if err := os.WriteFile(untrackedPath, []byte("package a\n"+strings.Repeat("var u = 1\n", 15)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outBuf.Reset()
+	code, err = Window(&outBuf, WindowOpts{Dir: repo, Base: "main", Format: "text"})
+	if err != nil || code != 1 {
+		t.Fatalf("untracked prod file on red trunk: want code=1, got code=%d err=%v\n%s", code, err, outBuf.String())
+	}
+	if err := os.Remove(untrackedPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// github format includes PRNote in stdout and GITHUB_STEP_SUMMARY.
+	summaryFile := filepath.Join(t.TempDir(), "summary.md")
+	t.Setenv("GITHUB_STEP_SUMMARY", summaryFile)
+	outBuf.Reset()
+	code, err = Window(&outBuf, WindowOpts{Dir: repo, Base: "main", Head: "docs-pr", Format: "github"})
+	if err != nil || code != 0 || !strings.Contains(outBuf.String(), "base window red, PR changes no prod code") {
+		t.Fatalf("github PRNote stdout: code=%d err=%v\n%s", code, err, outBuf.String())
+	}
+	summaryBytes, err := os.ReadFile(summaryFile)
+	if err != nil || !strings.Contains(string(summaryBytes), "base window red, PR changes no prod code") {
+		t.Fatalf("github PRNote summary: err=%v\n%s", err, string(summaryBytes))
+	}
+}
+
+func TestWindow_PRGateSingleCommitBase(t *testing.T) {
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "-C", repo, "init", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	base := int64(1700000000)
+	commitFiles(t, repo, map[string]string{
+		"ratchet.yaml":    "version: 1\ncaps:\n  file_loc: 20\nwindow:\n  commits: 5\n",
+		"go.mod":          "module example.com/app\n",
+		"internal/a/a.go": "package a\n" + strings.Repeat("var x = 1\n", 5),
+	}, base)
+	if out, err := exec.Command("git", "-C", repo, "checkout", "-q", "-b", "pr1").CombinedOutput(); err != nil {
+		t.Fatalf("git checkout: %v\n%s", err, out)
+	}
+	commitFiles(t, repo, map[string]string{
+		"internal/a/a.go": "package a\n" + strings.Repeat("var x = 1\n", 30),
+	}, base+3600)
+
+	var outBuf bytes.Buffer
+	code, err := Window(&outBuf, WindowOpts{Dir: repo, Base: "main", Head: "pr1", Format: "json"})
+	if err != nil || code != 1 {
+		t.Fatalf("single-commit base PR exceeding cap: want code=1, got code=%d err=%v\n%s", code, err, outBuf.String())
+	}
+	var res struct {
+		Pass   bool `json:"pass"`
+		Errors int  `json:"errors"`
+	}
+	if err := json.Unmarshal(outBuf.Bytes(), &res); err != nil {
+		t.Fatalf("json unmarshal: %v\n%s", err, outBuf.String())
+	}
+	if res.Pass || res.Errors < 1 {
+		t.Fatalf("expected failing json report, got %+v", res)
+	}
+}

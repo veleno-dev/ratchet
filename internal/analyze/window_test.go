@@ -171,3 +171,121 @@ func TestEvaluateWindowGodTypeGrowthSlack(t *testing.T) {
 		t.Errorf("growth +3 > Window.GodMethods(2) should fire god-type, got %+v", repOver.Violations)
 	}
 }
+
+func TestGateWindowPR_Scenarios(t *testing.T) {
+	fileErr := func(target string, head int) model.Violation {
+		return model.Violation{Rule: "window-file-creep", Target: target, Base: 100, Head: head}
+	}
+	bloatErr := model.Violation{Rule: "window-bloat-budget", Target: "window"}
+	warn := model.Violation{Rule: "test-name", Severity: model.SeverityWarn, Target: "TestFoo"}
+
+	cases := []struct {
+		name      string
+		baseWin   analyze.WindowReport
+		headWin   analyze.WindowReport
+		prAdded   int
+		prDeleted int
+		wantPass  bool
+		wantErrs  int
+		wantWarns int
+		wantNote  string
+	}{
+		{
+			name:    "green_to_green",
+			baseWin: analyze.WindowReport{Added: 100, Deleted: 20, DelPct: 20},
+			headWin: analyze.WindowReport{Added: 120, Deleted: 25, DelPct: 20, Violations: []model.Violation{warn}},
+			prAdded: 20, prDeleted: 5,
+			wantPass: true, wantErrs: 0, wantWarns: 1,
+		},
+		{
+			name:    "green_to_red",
+			baseWin: analyze.WindowReport{Added: 100, Deleted: 20, DelPct: 20},
+			headWin: analyze.WindowReport{Added: 150, Deleted: 20, DelPct: 13, Violations: []model.Violation{fileErr("a.go", 500)}},
+			prAdded: 50, prDeleted: 0,
+			wantPass: false, wantErrs: 1,
+		},
+		{
+			name:    "red_to_green_cleanup",
+			baseWin: analyze.WindowReport{Added: 500, Deleted: 20, DelPct: 4, Violations: []model.Violation{fileErr("a.go", 500)}},
+			headWin: analyze.WindowReport{Added: 500, Deleted: 120, DelPct: 24},
+			prAdded: 0, prDeleted: 100,
+			wantPass: true, wantErrs: 0,
+		},
+		{
+			name:    "red_to_still_red_improved_target",
+			baseWin: analyze.WindowReport{Added: 500, Deleted: 20, DelPct: 4, Violations: []model.Violation{fileErr("a.go", 500)}},
+			headWin: analyze.WindowReport{Added: 520, Deleted: 30, DelPct: 5, Violations: []model.Violation{fileErr("a.go", 490), warn}},
+			prAdded: 20, prDeleted: 10,
+			wantPass: true, wantErrs: 0, wantWarns: 1,
+			wantNote: "base window red, PR strictly improved breached target / net-negative prod LOC",
+		},
+		{
+			name:    "red_to_still_red_net_negative",
+			baseWin: analyze.WindowReport{Added: 500, Deleted: 20, DelPct: 4, Violations: []model.Violation{fileErr("a.go", 500)}},
+			headWin: analyze.WindowReport{Added: 505, Deleted: 50, DelPct: 9, Violations: []model.Violation{fileErr("a.go", 500)}},
+			prAdded: 5, prDeleted: 30,
+			wantPass: true, wantErrs: 0,
+			wantNote: "base window red, PR strictly improved breached target / net-negative prod LOC",
+		},
+		{
+			name:    "red_to_still_red_feature_adds_prod",
+			baseWin: analyze.WindowReport{Added: 500, Deleted: 20, DelPct: 4, Violations: []model.Violation{fileErr("a.go", 500)}},
+			headWin: analyze.WindowReport{Added: 540, Deleted: 20, DelPct: 3, Violations: []model.Violation{fileErr("a.go", 500)}},
+			prAdded: 40, prDeleted: 0,
+			wantPass: false, wantErrs: 1,
+		},
+		{
+			name:    "red_to_still_red_non_prod",
+			baseWin: analyze.WindowReport{Added: 500, Deleted: 20, DelPct: 4, Violations: []model.Violation{fileErr("a.go", 500)}},
+			headWin: analyze.WindowReport{Added: 500, Deleted: 20, DelPct: 4, Violations: []model.Violation{fileErr("a.go", 500), warn}},
+			prAdded: 0, prDeleted: 0,
+			wantPass: true, wantErrs: 0, wantWarns: 1,
+			wantNote: "base window red, PR changes no prod code",
+		},
+		{
+			name:    "red_to_worsened_file_creep",
+			baseWin: analyze.WindowReport{Added: 500, Deleted: 20, DelPct: 4, Violations: []model.Violation{fileErr("a.go", 500)}},
+			headWin: analyze.WindowReport{Added: 500, Deleted: 60, DelPct: 12, Violations: []model.Violation{fileErr("a.go", 510)}},
+			prAdded: 10, prDeleted: 40,
+			wantPass: false, wantErrs: 1,
+		},
+		{
+			name:    "red_to_new_error_key",
+			baseWin: analyze.WindowReport{Added: 500, Deleted: 20, DelPct: 4, Violations: []model.Violation{fileErr("a.go", 500)}},
+			headWin: analyze.WindowReport{Added: 500, Deleted: 120, DelPct: 24, Violations: []model.Violation{fileErr("a.go", 480), fileErr("b.go", 460)}},
+			prAdded: 10, prDeleted: 100,
+			wantPass: false, wantErrs: 2,
+		},
+		{
+			name:    "red_bloat_budget_worsened_del_pct",
+			baseWin: analyze.WindowReport{Added: 1000, Deleted: 50, DelPct: 5, Violations: []model.Violation{bloatErr}},
+			headWin: analyze.WindowReport{Added: 1050, Deleted: 40, DelPct: 3, Violations: []model.Violation{bloatErr}},
+			prAdded: 50, prDeleted: 0,
+			wantPass: false, wantErrs: 1,
+		},
+		{
+			name:    "red_bloat_budget_improved",
+			baseWin: analyze.WindowReport{Added: 1000, Deleted: 50, DelPct: 5, Violations: []model.Violation{bloatErr}},
+			headWin: analyze.WindowReport{Added: 1000, Deleted: 80, DelPct: 8, Violations: []model.Violation{bloatErr}},
+			prAdded: 0, prDeleted: 30,
+			wantPass: true, wantErrs: 0,
+			wantNote: "base window red, PR strictly improved breached target / net-negative prod LOC",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, pass := analyze.GateWindowPR(tc.baseWin, tc.headWin, tc.prAdded, tc.prDeleted)
+			if pass != tc.wantPass {
+				t.Fatalf("pass = %v, want %v (note=%q, viols=%+v)", pass, tc.wantPass, got.PRNote, got.Violations)
+			}
+			errs, warns := model.CountBySeverity(got.Violations)
+			if errs != tc.wantErrs || warns != tc.wantWarns {
+				t.Fatalf("errors=%d warnings=%d, want errors=%d warnings=%d", errs, warns, tc.wantErrs, tc.wantWarns)
+			}
+			if got.PRNote != tc.wantNote {
+				t.Fatalf("PRNote = %q, want %q", got.PRNote, tc.wantNote)
+			}
+		})
+	}
+}
