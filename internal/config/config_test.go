@@ -5,7 +5,69 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestParseDuration(t *testing.T) {
+	valid := []struct {
+		in   string
+		want time.Duration
+	}{
+		{"14d", 14 * 24 * time.Hour},
+		{"2w", 14 * 24 * time.Hour},
+		{"72h", 72 * time.Hour},
+		{"30m", 30 * time.Minute},
+		{"1.5d", 36 * time.Hour},
+	}
+	for _, tc := range valid {
+		got, err := ParseDuration(tc.in)
+		if err != nil {
+			t.Errorf("ParseDuration(%q) unexpected error: %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ParseDuration(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "0d", "-2d", "-1h", "0s", "500ms", "abc", "1x2d", "1\nd", "1e20d", "NaNd", "Inf"} {
+		if _, err := ParseDuration(bad); err == nil {
+			t.Errorf("ParseDuration(%q) expected error, got nil", bad)
+		}
+	}
+}
+
+func TestWindowYAMLSinceAndGodMethods(t *testing.T) {
+	dir := t.TempDir()
+	yamlText := `
+version: 1
+window:
+  since: "14d"
+  god_methods: 4
+`
+	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(yamlText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir, "")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.Window.Since != "14d" || cfg.Window.GodMethods != 4 {
+		t.Fatalf("unexpected window config: %+v", cfg.Window)
+	}
+
+	// Default god_methods is 6 when omitted.
+	if def := Default(); def.Window.GodMethods != 6 {
+		t.Fatalf("default Window.GodMethods = %d, want 6", def.Window.GodMethods)
+	}
+
+	// Invalid window.since rejected by Validate.
+	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte("version: 1\nwindow:\n  since: -5d\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir, ""); err == nil || !strings.Contains(err.Error(), "window.since") {
+		t.Fatalf("expected window.since validation error, got %v", err)
+	}
+}
 
 func TestLoadYAMLAndValidation(t *testing.T) {
 	dir := t.TempDir()

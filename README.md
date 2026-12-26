@@ -31,11 +31,15 @@ ratchet diff --base origin/main --format github
 # Snapshot audit (fails on any threshold breach; great for dogfooding)
 ratchet scan .
 
-# Sliding-window cumulative bloat & churn check across last N merges
+# Sliding-window cumulative bloat & churn check across last N merges or duration
 ratchet window --commits 15 --format github
+ratchet window --since 14d --format github
 
 # Git history velocity & deletion ratio (for periodic watchdog checks)
 ratchet replay --step 10 --limit 100 --format json .
+
+# Replay sliding-window checks over full history (--limit 0 = full history)
+ratchet replay --check window --since 14d --step 10 --limit 0 .
 ```
 
 ## Rules
@@ -82,6 +86,7 @@ slack:
 # Sliding-window cumulative check (catches death-by-a-thousand-cuts across PRs)
 window:
   commits: 15
+  # since: "14d" # optional time window (supports d, w, and Go durations)
   max_added: 8000
   min_del_pct: 10
   file_growth: 100
@@ -89,6 +94,7 @@ window:
   freeze_growth: 30
   churn_commits: 4
   max_new_dirs: 8
+  god_methods: 6
 
 freeze:
   - path: "legacy/old-service"

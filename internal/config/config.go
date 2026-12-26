@@ -3,10 +3,13 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type Caps struct {
@@ -27,14 +30,16 @@ type Slack struct {
 }
 
 type Window struct {
-	Commits      int `json:"commits"`
-	MaxAdded     int `json:"max_added"`
-	MinDelPct    int `json:"min_del_pct"`
-	FileGrowth   int `json:"file_growth"`
-	CmdGrowth    int `json:"cmd_growth"`
-	FreezeGrowth int `json:"freeze_growth"`
-	ChurnCommits int `json:"churn_commits"`
-	MaxNewDirs   int `json:"max_new_dirs"`
+	Commits      int    `json:"commits"`
+	Since        string `json:"since,omitempty"`
+	MaxAdded     int    `json:"max_added"`
+	MinDelPct    int    `json:"min_del_pct"`
+	FileGrowth   int    `json:"file_growth"`
+	CmdGrowth    int    `json:"cmd_growth"`
+	FreezeGrowth int    `json:"freeze_growth"`
+	ChurnCommits int    `json:"churn_commits"`
+	MaxNewDirs   int    `json:"max_new_dirs"`
+	GodMethods   int    `json:"god_methods"`
 }
 
 type FreezeRule struct {
@@ -92,6 +97,7 @@ func Default() Config {
 			FreezeGrowth: 30,
 			ChurnCommits: 4,
 			MaxNewDirs:   8,
+			GodMethods:   6,
 		},
 	}
 }
@@ -130,9 +136,56 @@ func Load(repoRoot, explicitPath string) (Config, error) {
 	return cfg, nil
 }
 
+// ParseDuration parses a positive duration string supporting d (days), w (weeks),
+// and standard Go time.ParseDuration units.
+func ParseDuration(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, fmt.Errorf("duration is empty")
+	}
+	var total time.Duration
+	switch last := s[len(s)-1]; last {
+	case 'd', 'w':
+		numStr := s[:len(s)-1]
+		unit := 24 * time.Hour
+		if last == 'w' {
+			unit = 7 * 24 * time.Hour
+		}
+		if numStr == "" || strings.ContainsAny(numStr, " \t\r\n") {
+			return 0, fmt.Errorf("invalid duration %q", s)
+		}
+		n, err := strconv.ParseFloat(numStr, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+			return 0, fmt.Errorf("invalid duration %q", s)
+		}
+		if n > float64(math.MaxInt64)/float64(unit) {
+			return 0, fmt.Errorf("duration overflow %q", s)
+		}
+		total = time.Duration(n * float64(unit))
+	default:
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			return 0, fmt.Errorf("invalid duration %q: %w", s, err)
+		}
+		total = d
+	}
+	if total <= 0 {
+		return 0, fmt.Errorf("duration must be positive, got %q", s)
+	}
+	if total < time.Second {
+		return 0, fmt.Errorf("duration must be at least 1s, got %q", s)
+	}
+	return total, nil
+}
+
 func (c *Config) Validate() error {
 	if c.Version != 0 && c.Version != 1 {
 		return fmt.Errorf("unsupported version %d (expected 1)", c.Version)
+	}
+	if strings.TrimSpace(c.Window.Since) != "" {
+		if _, err := ParseDuration(c.Window.Since); err != nil {
+			return fmt.Errorf("window.since: %w", err)
+		}
 	}
 	for i, f := range c.Freeze {
 		if strings.TrimSpace(f.Path) == "" {

@@ -94,7 +94,11 @@ func parseYAML(data []byte, cfg *Config) error {
 		case "caps", "slack", "window":
 			k, v, ok := splitKV(trimmed)
 			if !ok {
-				return fmt.Errorf("line %d: expected key: int under %s", lineNo, section)
+				return fmt.Errorf("line %d: expected key: value under %s", lineNo, section)
+			}
+			if section == "window" && k == "since" {
+				cfg.Window.Since = unquote(v)
+				continue
 			}
 			n, err := strconv.Atoi(unquote(v))
 			if err != nil || n < 0 {
@@ -253,6 +257,8 @@ func setWindow(w *Window, k string, n int) error {
 		w.ChurnCommits = n
 	case "max_new_dirs":
 		w.MaxNewDirs = n
+	case "god_methods":
+		w.GodMethods = n
 	default:
 		return fmt.Errorf("unknown window %q", k)
 	}

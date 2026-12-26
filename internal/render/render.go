@@ -14,30 +14,45 @@ import (
 )
 
 type ReplayPoint struct {
-	Index     int    `json:"index"`
-	Date      string `json:"date"`
-	SHA       string `json:"sha"`
-	ProdLOC   int    `json:"prod_loc"`
-	Dirs      int    `json:"dirs"`
-	Added     int    `json:"added"`
-	Deleted   int    `json:"deleted"`
-	DelPct    int    `json:"del_pct"`
-	MaxCmdLOC int    `json:"max_cmd_loc"`
-	BigFiles  int    `json:"big_files"`
-	GodTypes  int    `json:"god_types"`
-	TestOnly  int    `json:"test_only"`
-	Parallels int    `json:"parallels"`
-	Unwired   int    `json:"unwired"`
-	FrozenLOC int    `json:"frozen_loc,omitempty"`
+	Index      int            `json:"index"`
+	Date       string         `json:"date"`
+	SHA        string         `json:"sha"`
+	ProdLOC    int            `json:"prod_loc"`
+	Dirs       int            `json:"dirs"`
+	Added      int            `json:"added"`
+	Deleted    int            `json:"deleted"`
+	DelPct     int            `json:"del_pct"`
+	MaxCmdLOC  int            `json:"max_cmd_loc"`
+	BigFiles   int            `json:"big_files"`
+	GodTypes   int            `json:"god_types"`
+	TestOnly   int            `json:"test_only"`
+	Parallels  int            `json:"parallels"`
+	Unwired    int            `json:"unwired"`
+	FrozenLOC  int            `json:"frozen_loc,omitempty"`
+	Status     string         `json:"status,omitempty"`
+	BaseSHA    string         `json:"base_sha,omitempty"`
+	WinCommits int            `json:"window_commits,omitempty"`
+	AlertRules map[string]int `json:"alert_rules,omitempty"`
+}
+
+type ReplayFirstAlert struct {
+	Index int            `json:"index"`
+	Date  string         `json:"date"`
+	SHA   string         `json:"sha"`
+	Rules map[string]int `json:"rules"`
 }
 
 type ReplayResult struct {
-	Points       []ReplayPoint `json:"points"`
-	TotalAdded   int           `json:"total_added"`
-	TotalDeleted int           `json:"total_deleted"`
-	TotalDelPct  int           `json:"total_del_pct"`
-	BloatAlert   bool          `json:"bloat_alert"`
-	AlertReason  string        `json:"alert_reason,omitempty"`
+	Points           []ReplayPoint     `json:"points"`
+	TotalAdded       int               `json:"total_added"`
+	TotalDeleted     int               `json:"total_deleted"`
+	TotalDelPct      int               `json:"total_del_pct"`
+	BloatAlert       bool              `json:"bloat_alert"`
+	AlertReason      string            `json:"alert_reason,omitempty"`
+	Check            string            `json:"check,omitempty"`
+	WindowRuleCounts map[string]int    `json:"window_rule_counts,omitempty"`
+	AlertCheckpoints int               `json:"alert_checkpoints,omitempty"`
+	FirstAlert       *ReplayFirstAlert `json:"first_alert,omitempty"`
 }
 
 func Scan(w io.Writer, format, label string, rep model.Report, viols []model.Violation, cfg config.Config) error {
@@ -243,11 +258,57 @@ func escapeGH(s string) string {
 	return s
 }
 
+func formatRuleCounts(m map[string]int) string {
+	if len(m) == 0 {
+		return "-"
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%d", k, m[k]))
+	}
+	return strings.Join(parts, ",")
+}
+
 func Replay(w io.Writer, format string, res ReplayResult) error {
 	if format == "json" {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(res)
+	}
+
+	if res.Check == "window" {
+		fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %-6s %-8s %3s %s\n",
+			"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "STATUS", "BASE", "WIN", "ALERTS")
+		for _, p := range res.Points {
+			ad := "-"
+			if p.Added > 0 || p.Deleted > 0 {
+				ad = fmt.Sprintf("+%d/-%d (%d%%)", p.Added, p.Deleted, p.DelPct)
+			}
+			base := p.BaseSHA
+			if base == "" {
+				base = "-"
+			}
+			fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %-6s %-8s %3d %s\n",
+				p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, p.Status, base, p.WinCommits, formatRuleCounts(p.AlertRules))
+		}
+		fmt.Fprintf(w, "window total: +%d / -%d prod LOC (%d%% deletion)\n", res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
+		fmt.Fprintf(w, "window check: %d/%d checkpoints alerted\n", res.AlertCheckpoints, len(res.Points))
+		if len(res.WindowRuleCounts) > 0 {
+			fmt.Fprintf(w, "alert rules: %s\n", formatRuleCounts(res.WindowRuleCounts))
+		}
+		if res.FirstAlert != nil {
+			fmt.Fprintf(w, "first alert: #%d %s %s (%s)\n",
+				res.FirstAlert.Index, res.FirstAlert.Date, res.FirstAlert.SHA, formatRuleCounts(res.FirstAlert.Rules))
+		}
+		if res.BloatAlert {
+			fmt.Fprintf(w, "ALERT: %s\n", res.AlertReason)
+		}
+		return nil
 	}
 
 	fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %6s %4s %4s %4s %4s %4s\n",
@@ -270,6 +331,14 @@ func Replay(w io.Writer, format string, res ReplayResult) error {
 func Window(w io.Writer, format string, rep analyze.WindowReport) error {
 	scope := fmt.Sprintf("last %d merges (%s..%s)", rep.Commits, rep.BaseSHA, rep.HeadSHA)
 	reverify := fmt.Sprintf("ratchet window --commits %d", rep.Commits)
+	if rep.Since != "" {
+		scope = fmt.Sprintf("last %s / %d merges (%s..%s)", rep.Since, rep.Commits, rep.BaseSHA, rep.HeadSHA)
+		if rep.RequestedCommits > 0 {
+			reverify = fmt.Sprintf("ratchet window --since %s --commits %d", rep.Since, rep.RequestedCommits)
+		} else {
+			reverify = fmt.Sprintf("ratchet window --since %s", rep.Since)
+		}
+	}
 	switch format {
 	case "json":
 		enc := json.NewEncoder(w)

@@ -20,6 +20,7 @@ import (
 type CommitInfo struct {
 	SHA     string
 	Date    string
+	Unix    int64
 	Subject string
 }
 
@@ -253,9 +254,9 @@ func LoadGitRef(repo, ref string, excludes []string) ([]model.SourceFile, error)
 }
 
 func CommitList(repo, ref string, limit int) ([]CommitInfo, error) {
-	args := []string{"-C", repo, "log", "--first-parent", "--reverse", "--format=%H\t%cs\t%s"}
+	args := []string{"-C", repo, "log", "--first-parent", "--reverse", "--format=%H\t%cs\t%ct\t%s"}
 	if limit > 0 {
-		args = []string{"-C", repo, "log", "--first-parent", "-n", strconv.Itoa(limit), "--reverse", "--format=%H\t%cs\t%s"}
+		args = []string{"-C", repo, "log", "--first-parent", "-n", strconv.Itoa(limit), "--reverse", "--format=%H\t%cs\t%ct\t%s"}
 	}
 	args = append(args, ref)
 	out, err := exec.Command("git", args...).Output()
@@ -265,11 +266,15 @@ func CommitList(repo, ref string, limit int) ([]CommitInfo, error) {
 	var commits []CommitInfo
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
-		parts := strings.SplitN(strings.TrimRight(sc.Text(), "\r"), "\t", 3)
-		if len(parts) < 3 {
+		parts := strings.SplitN(strings.TrimRight(sc.Text(), "\r"), "\t", 4)
+		if len(parts) < 4 {
 			continue
 		}
-		commits = append(commits, CommitInfo{SHA: parts[0], Date: parts[1], Subject: parts[2]})
+		unix, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil {
+			continue
+		}
+		commits = append(commits, CommitInfo{SHA: parts[0], Date: parts[1], Unix: unix, Subject: parts[3]})
 	}
 	return commits, sc.Err()
 }

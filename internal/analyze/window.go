@@ -12,6 +12,8 @@ type WindowStats struct {
 	BaseSHA           string
 	HeadSHA           string
 	Commits           int
+	RequestedCommits  int
+	Since             string
 	Added             int
 	Deleted           int
 	FileGrowthCommits map[string]int
@@ -26,9 +28,11 @@ type ChurnFile struct {
 }
 
 type WindowReport struct {
-	BaseSHA     string            `json:"base_sha"`
-	HeadSHA     string            `json:"head_sha"`
-	Commits     int               `json:"commits"`
+	BaseSHA          string            `json:"base_sha"`
+	HeadSHA          string            `json:"head_sha"`
+	Commits          int               `json:"commits"`
+	RequestedCommits int               `json:"requested_commits,omitempty"`
+	Since            string            `json:"since,omitempty"`
 	Added       int               `json:"added"`
 	Deleted     int               `json:"deleted"`
 	DelPct      int               `json:"del_pct"`
@@ -70,9 +74,11 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 	sort.Strings(deletedDirs)
 
 	rep := WindowReport{
-		BaseSHA:     stats.BaseSHA,
-		HeadSHA:     stats.HeadSHA,
-		Commits:     stats.Commits,
+		BaseSHA:          stats.BaseSHA,
+		HeadSHA:          stats.HeadSHA,
+		Commits:          stats.Commits,
+		RequestedCommits: stats.RequestedCommits,
+		Since:            stats.Since,
 		Added:       stats.Added,
 		Deleted:     stats.Deleted,
 		DelPct:      delPct,
@@ -108,9 +114,10 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 		if delta <= 0 {
 			continue
 		}
+		crossedCap := bLOC <= cfg.Caps.FileLOC
 		overGrowth := w.FileGrowth > 0 && delta > w.FileGrowth
 		overChurn := w.ChurnCommits > 0 && commits >= w.ChurnCommits && delta >= 30
-		if overGrowth || overChurn {
+		if crossedCap || overGrowth || overChurn {
 			rep.ChurnFiles = append(rep.ChurnFiles, ChurnFile{
 				Path: bf.Path, BaseLOC: bLOC, HeadLOC: bf.LOC, Delta: delta, Commits: commits,
 			})
@@ -131,7 +138,7 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 	for _, bin := range headBins {
 		hLOC := headRep.CmdBins[bin]
 		bLOC := baseRep.CmdBins[bin]
-		if hLOC > cfg.Caps.CmdLOC && w.CmdGrowth > 0 && hLOC-bLOC > w.CmdGrowth {
+		if hLOC > cfg.Caps.CmdLOC && (bLOC <= cfg.Caps.CmdLOC || (w.CmdGrowth > 0 && hLOC-bLOC > w.CmdGrowth)) {
 			add("window-cmd-creep", bin, "",
 				fmt.Sprintf("%s crept %d -> %d LOC (+%d across last %d merges)",
 					bin, bLOC, hLOC, hLOC-bLOC, stats.Commits),
@@ -163,6 +170,16 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 				len(newDirs), stats.Commits),
 			"Review new directories for parallel/superseded paths, consolidate duplicates, or freeze legacy paths.",
 			0, len(newDirs))
+	}
+
+	// 6. Structural regressions across the window (reuse Diff rules so waivers apply)
+	winCfg := cfg
+	winCfg.Slack.GodMethods = cfg.Window.GodMethods
+	for _, v := range Diff(baseRep, headRep, winCfg) {
+		switch v.Rule {
+		case "god-type", "test-only-prod", "parallel-impl", "unwired-pkg", "forbid-import":
+			rep.Violations = append(rep.Violations, v)
+		}
 	}
 
 	return rep
