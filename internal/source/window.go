@@ -3,7 +3,10 @@ package source
 import (
 	"bufio"
 	"bytes"
+	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -116,6 +119,106 @@ func WindowBaseIndex(commits []CommitInfo, headIdx, winCommits int, since time.D
 	return baseIdx, headIdx - baseIdx
 }
 
+func parseNumstatLine(line string, excludes []string) (filePath string, added, deleted int, ok bool) {
+	if line == "" {
+		return "", 0, 0, false
+	}
+	parts := strings.SplitN(line, "\t", 3)
+	if len(parts) != 3 {
+		return "", 0, 0, false
+	}
+	filePath = parts[2]
+	if strings.Contains(filePath, " => ") {
+		filePath = resolveRenamePath(filePath)
+	}
+	if shouldSkipPath(filePath, excludes) {
+		return "", 0, 0, false
+	}
+	if _, known := DetectLang(filePath); !known || IsTestFile(filePath) {
+		return "", 0, 0, false
+	}
+	added, errA := strconv.Atoi(parts[0])
+	deleted, errD := strconv.Atoi(parts[1])
+	if errA != nil || errD != nil {
+		return "", 0, 0, false
+	}
+	return filePath, added, deleted, true
+}
+
+// DiffWorktreeNumstat diffs baseRef against headRef (or the working tree when headRef is empty).
+func DiffWorktreeNumstat(repo, baseRef, headRef string, excludes []string) (added, deleted int, grownFiles map[string]bool, err error) {
+	args := []string{"-C", repo, "diff", "--numstat", baseRef}
+	if headRef != "" {
+		args = append(args, headRef)
+	}
+	out, err := exec.Command("git", args...).Output()
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	grownFiles = map[string]bool{}
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		filePath, fileAdded, fileDeleted, ok := parseNumstatLine(strings.TrimRight(sc.Text(), "\r"), excludes)
+		if !ok {
+			continue
+		}
+		added += fileAdded
+		deleted += fileDeleted
+		if fileAdded > fileDeleted {
+			grownFiles[filePath] = true
+		}
+	}
+	if headRef == "" {
+		untrackedAdded, untrackedFiles, err := untrackedProdNumstat(repo, excludes)
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		added += untrackedAdded
+		for _, filePath := range untrackedFiles {
+			grownFiles[filePath] = true
+		}
+	}
+	return added, deleted, grownFiles, sc.Err()
+}
+
+func untrackedProdNumstat(repo string, excludes []string) (added int, files []string, err error) {
+	out, err := exec.Command("git", "-C", repo, "ls-files", "-z", "--others", "--exclude-standard").Output()
+	if err != nil {
+		return 0, nil, err
+	}
+	for _, entry := range bytes.Split(out, []byte{0}) {
+		if len(entry) == 0 {
+			continue
+		}
+		rel := path.Clean(string(entry))
+		if shouldSkipPath(rel, excludes) {
+			continue
+		}
+		if _, known := DetectLang(rel); !known || IsTestFile(rel) {
+			continue
+		}
+		full := filepath.Join(repo, filepath.FromSlash(rel))
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(full)
+		if err != nil {
+			return 0, nil, err
+		}
+		if IsGenerated(rel, data) {
+			continue
+		}
+		lines := CountLines(data)
+		added += lines
+		if lines > 0 {
+			files = append(files, rel)
+		}
+	}
+	return added, files, nil
+}
+
 // WindowNumstat scans first-parent commit numstats in (baseRef..headRef] in one git call.
 func WindowNumstat(repo, baseRef, headRef string, excludes []string) (WindowGitStats, error) {
 	out, err := exec.Command(
@@ -137,33 +240,15 @@ func WindowNumstat(repo, baseRef, headRef string, excludes []string) (WindowGitS
 			clear(seenInCommit)
 			continue
 		}
-		if line == "" {
+		filePath, fileAdded, fileDeleted, ok := parseNumstatLine(line, excludes)
+		if !ok {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		p := parts[2]
-		if strings.Contains(p, " => ") {
-			p = resolveRenamePath(p)
-		}
-		if shouldSkipPath(p, excludes) {
-			continue
-		}
-		if _, ok := DetectLang(p); !ok || IsTestFile(p) {
-			continue
-		}
-		a, errA := strconv.Atoi(parts[0])
-		d, errD := strconv.Atoi(parts[1])
-		if errA != nil || errD != nil {
-			continue
-		}
-		stats.Added += a
-		stats.Deleted += d
-		if a > d && !seenInCommit[p] {
-			seenInCommit[p] = true
-			stats.FileGrowthCommits[p]++
+		stats.Added += fileAdded
+		stats.Deleted += fileDeleted
+		if fileAdded > fileDeleted && !seenInCommit[filePath] {
+			seenInCommit[filePath] = true
+			stats.FileGrowthCommits[filePath]++
 		}
 	}
 	return stats, sc.Err()

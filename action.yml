@@ -14,11 +14,11 @@ inputs:
     required: false
     default: ""
   base:
-    description: Base git ref for diff mode
+    description: Base git ref for diff or window mode
     required: false
     default: ""
   head:
-    description: Head git ref for diff mode (empty = working tree)
+    description: Head git ref for diff or window mode (empty = working tree)
     required: false
     default: ""
   dir:
@@ -68,6 +68,16 @@ runs:
           fi
           if [ -n "$RATCHET_SINCE" ]; then
             args+=(--since "$RATCHET_SINCE")
+          fi
+          base="$RATCHET_BASE"
+          if [ -z "$base" ] && [ -n "$GITHUB_BASE_REF" ]; then
+            base="origin/$GITHUB_BASE_REF"
+          fi
+          if [ -n "$base" ]; then
+            args+=(--base "$base")
+            if [ -n "$RATCHET_HEAD" ]; then
+              args+=(--head "$RATCHET_HEAD")
+            fi
           fi
         fi
         if [ "$RATCHET_MODE" = "diff" ]; then

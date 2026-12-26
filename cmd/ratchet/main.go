@@ -17,7 +17,7 @@ import (
 	"github.com/veleno-dev/ratchet/internal/source"
 )
 
-const version = "0.6.0"
+const version = "0.6.1"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -52,7 +52,7 @@ func usage() {
 Usage:
   ratchet scan   [--ref <ref>] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
   ratchet diff   --base <ref> [--head <ref>] [--freeze csv] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
-  ratchet window [--ref <ref>] [--commits N] [--since D] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
+  ratchet window [--ref <ref>] [--base <ref> [--head <ref>]] [--commits N] [--since D] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
   ratchet replay [--ref <ref>] [--step N] [--limit N] [--check window] [--commits N] [--since D] [--ma N] [--name <label>] [--config <path>] [--format text|json|html] [dir]
   ratchet chart  [--out <file>] <replay1.json> [replay2.json ...]
   ratchet version`)
@@ -172,6 +172,8 @@ func cmdDiff(args []string) int {
 func cmdWindow(args []string) int {
 	fs := flag.NewFlagSet("window", flag.ExitOnError)
 	ref := fs.String("ref", "HEAD", "head git ref")
+	baseRef := fs.String("base", "", "trunk base ref for PR gate mode")
+	headRef := fs.String("head", "", "head git ref for PR gate mode (default: working tree)")
 	commitsN := fs.Int("commits", 0, "sliding window size in first-parent merges (default from config or 15)")
 	since := fs.String("since", "", "sliding window duration relative to ref (e.g. 14d, 2w, 72h)")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
@@ -181,6 +183,8 @@ func cmdWindow(args []string) int {
 	code, err := run.Window(os.Stdout, run.WindowOpts{
 		Dir:        targetDir(fs),
 		Ref:        *ref,
+		Base:       *baseRef,
+		Head:       *headRef,
 		Commits:    *commitsN,
 		Since:      *since,
 		Config:     *cfgPath,

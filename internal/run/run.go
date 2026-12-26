@@ -17,6 +17,8 @@ import (
 type WindowOpts struct {
 	Dir        string
 	Ref        string
+	Base       string
+	Head       string
 	Commits    int
 	Since      string
 	Config     string
@@ -81,6 +83,9 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	if opts.Base != "" {
+		return windowPR(out, opts, cfg, windowSpec{commits: commits, since: since, label: sinceLabel})
+	}
 	baseSHA, headSHA, count, err := source.WindowSpan(opts.Dir, opts.Ref, commits, since)
 	if err != nil {
 		return 2, err
@@ -116,6 +121,103 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 		},
 		cfg,
 	)
+	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
+		return 2, err
+	}
+	if model.ShouldFail(wrep.Violations, opts.FailOnWarn) {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+type windowSpec struct {
+	commits int
+	since   time.Duration
+	label   string
+}
+
+func mergeGrowthCounts(base map[string]int, grown map[string]bool) map[string]int {
+	merged := make(map[string]int, len(base)+len(grown))
+	for filePath, growthCount := range base {
+		merged[filePath] = growthCount
+	}
+	for filePath := range grown {
+		merged[filePath]++
+	}
+	return merged
+}
+
+func windowPR(out io.Writer, opts WindowOpts, cfg config.Config, spec windowSpec) (int, error) {
+	winBaseSHA, baseRefSHA, count, err := source.WindowSpan(opts.Dir, opts.Base, spec.commits, spec.since)
+	if err != nil {
+		return 2, err
+	}
+	if baseRefSHA == "" {
+		return 2, fmt.Errorf("window: base ref %q resolved to empty history", opts.Base)
+	}
+	singleCommitBase := count < 1 || winBaseSHA == ""
+	if singleCommitBase {
+		winBaseSHA = baseRefSHA
+		count = 1
+	}
+	winBaseFiles, err := source.LoadGitRef(opts.Dir, winBaseSHA, cfg.Exclude)
+	if err != nil {
+		return 2, err
+	}
+	baseRefFiles := winBaseFiles
+	if !singleCommitBase {
+		baseRefFiles, err = source.LoadGitRef(opts.Dir, baseRefSHA, cfg.Exclude)
+		if err != nil {
+			return 2, err
+		}
+	}
+	var headFiles []model.SourceFile
+	headLabel := "WORKTREE"
+	if opts.Head != "" {
+		headFiles, err = source.LoadGitRef(opts.Dir, opts.Head, cfg.Exclude)
+		headLabel = opts.Head
+	} else {
+		headFiles, err = source.LoadDir(opts.Dir, cfg.Exclude)
+	}
+	if err != nil {
+		return 2, err
+	}
+	gitStats := source.WindowGitStats{FileGrowthCommits: map[string]int{}}
+	if !singleCommitBase {
+		gitStats, err = source.WindowNumstat(opts.Dir, winBaseSHA, baseRefSHA, cfg.Exclude)
+		if err != nil {
+			return 2, err
+		}
+	}
+	prAdded, prDeleted, grownFiles, err := source.DiffWorktreeNumstat(opts.Dir, opts.Base, opts.Head, cfg.Exclude)
+	if err != nil {
+		return 2, err
+	}
+	headGrowth := mergeGrowthCounts(gitStats.FileGrowthCommits, grownFiles)
+	winBaseRep := analyze.Analyze(winBaseFiles, cfg)
+	baseRefRep := analyze.Analyze(baseRefFiles, cfg)
+	headRep := analyze.Analyze(headFiles, cfg)
+	baseWin := analyze.EvaluateWindow(winBaseRep, baseRefRep, analyze.WindowStats{
+		BaseSHA:           shortSHA(winBaseSHA),
+		HeadSHA:           shortSHA(baseRefSHA),
+		Commits:           count,
+		RequestedCommits:  spec.commits,
+		Since:             spec.label,
+		Added:             gitStats.Added,
+		Deleted:           gitStats.Deleted,
+		FileGrowthCommits: gitStats.FileGrowthCommits,
+	}, cfg)
+	headWin := analyze.EvaluateWindow(winBaseRep, headRep, analyze.WindowStats{
+		BaseSHA:           shortSHA(winBaseSHA),
+		HeadSHA:           headLabel,
+		Commits:           count,
+		RequestedCommits:  spec.commits,
+		Since:             spec.label,
+		Added:             gitStats.Added + prAdded,
+		Deleted:           gitStats.Deleted + prDeleted,
+		FileGrowthCommits: headGrowth,
+	}, cfg)
+	wrep, _ := analyze.GateWindowPR(baseWin, headWin, prAdded, prDeleted)
 	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
 		return 2, err
 	}

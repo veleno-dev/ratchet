@@ -143,6 +143,19 @@ func renderGitHub(w io.Writer, scope, reverify string, viols []model.Violation, 
 	writeStepSummary(f, scope, reverify, viols, failOnWarn)
 }
 
+func appendStepSummaryNote(note string) {
+	summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
+	if summaryPath == "" {
+		return
+	}
+	f, err := os.OpenFile(summaryPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "\nnote: %s\n", note)
+}
+
 func writeStepSummary(w io.Writer, scope, reverify string, viols []model.Violation, failOnWarn bool) {
 	errViols, warnViols := splitBySeverity(viols)
 	if len(errViols) == 0 && len(warnViols) == 0 {

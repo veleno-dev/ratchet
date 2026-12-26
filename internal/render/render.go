@@ -392,9 +392,16 @@ func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn boo
 		})
 	case "agent":
 		renderAgentList(w, scope, reverify, rep.Violations, failOnWarn)
+		if rep.PRNote != "" {
+			fmt.Fprintf(w, "note: %s\n", rep.PRNote)
+		}
 		return nil
 	case "github":
 		renderGitHub(w, scope, reverify, rep.Violations, failOnWarn)
+		if rep.PRNote != "" {
+			fmt.Fprintf(w, "note: %s\n", rep.PRNote)
+			appendStepSummaryNote(rep.PRNote)
+		}
 		return nil
 	}
 
@@ -403,6 +410,9 @@ func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn boo
 		rep.ProdLOCBase, rep.ProdLOCHead, rep.ProdLOCHead-rep.ProdLOCBase,
 		rep.Added, rep.Deleted, rep.DelPct, len(rep.NewDirs), len(rep.DeletedDirs))
 	fmt.Fprintln(w, diffOutcomeLine(rep.Violations, failOnWarn, "PASS: no cumulative bloat alert", "FAIL: %d cumulative alert(s):"))
+	if rep.PRNote != "" {
+		fmt.Fprintf(w, "note: %s\n", rep.PRNote)
+	}
 	renderViolationsText(w, rep.Violations)
 	return nil
 }
