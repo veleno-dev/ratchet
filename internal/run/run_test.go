@@ -68,7 +68,7 @@ func TestReplayCheckWindowAndWindowSince(t *testing.T) {
 	// replay --check window json with --limit 0 (full history)
 	var jbuf bytes.Buffer
 	code, err := Replay(&jbuf, ReplayOpts{
-		Dir: repo, Ref: "HEAD", Step: 1, Limit: 0, Check: "window", Commits: 1, Format: "json",
+		Dir: repo, Ref: "HEAD", Step: 1, Limit: 0, Check: "window", Commits: 1, Format: "json", MA: 2, Name: "testrepo",
 	})
 	if err != nil || code != 0 {
 		t.Fatalf("Replay json failed: code=%d err=%v", code, err)
@@ -76,6 +76,12 @@ func TestReplayCheckWindowAndWindowSince(t *testing.T) {
 	var res render.ReplayResult
 	if err := json.Unmarshal(jbuf.Bytes(), &res); err != nil {
 		t.Fatalf("json unmarshal: %v\n%s", err, jbuf.String())
+	}
+	if res.Repo != "testrepo" || res.Ref != "HEAD" || res.MAWindow != 2 {
+		t.Fatalf("unexpected replay metadata: repo=%q ref=%q ma=%d", res.Repo, res.Ref, res.MAWindow)
+	}
+	if res.Points[0].Unix == 0 || res.Points[1].DeltaCommits != 1 || res.Points[1].VelPerCommit <= 0 {
+		t.Fatalf("expected populated Unix and trend fields: p0=%+v p1=%+v", res.Points[0], res.Points[1])
 	}
 	if res.Check != "window" || len(res.Points) != 3 {
 		t.Fatalf("unexpected replay result: check=%q points=%d", res.Check, len(res.Points))
@@ -90,6 +96,18 @@ func TestReplayCheckWindowAndWindowSince(t *testing.T) {
 		t.Fatalf("unexpected first alert: %+v", res.FirstAlert)
 	}
 
+	// replay --format html
+	var hbuf bytes.Buffer
+	code, err = Replay(&hbuf, ReplayOpts{
+		Dir: repo, Ref: "HEAD", Step: 1, Limit: 0, Check: "window", Commits: 1, Format: "html", MA: 2, Name: "testrepo",
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("Replay html failed: code=%d err=%v", code, err)
+	}
+	if !strings.Contains(hbuf.String(), "<!DOCTYPE html>") || !strings.Contains(hbuf.String(), "testrepo") {
+		t.Fatalf("unexpected replay html output")
+	}
+
 	// replay --check window text
 	var tbuf bytes.Buffer
 	code, err = Replay(&tbuf, ReplayOpts{
@@ -99,9 +117,41 @@ func TestReplayCheckWindowAndWindowSince(t *testing.T) {
 		t.Fatalf("Replay text failed: code=%d err=%v", code, err)
 	}
 	out := tbuf.String()
-	for _, want := range []string{"STATUS", "ALERT", "window check:", "alert rules:", "first alert:"} {
+	for _, want := range []string{"VEL/C", "MA", "ACC", "STATUS", "ALERT", "trend: peak_vel=", "window check:", "alert rules:", "first alert:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("replay text missing %q:\n%s", want, out)
+		}
+	}
+
+	// ratchet chart CLI flow
+	tmp := t.TempDir()
+	j1 := filepath.Join(tmp, "r1.json")
+	j2 := filepath.Join(tmp, "r2.json")
+	outHTML := filepath.Join(tmp, "chart.html")
+	if err := os.WriteFile(j1, jbuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res2 := res
+	res2.Repo = "second"
+	b2, err := json.Marshal(res2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(j2, b2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "run", "../../cmd/ratchet", "chart", "--out", outHTML, j1, j2)
+	if cout, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("ratchet chart failed: %v\n%s", err, cout)
+	}
+	chartBytes, err := os.ReadFile(outHTML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chartStr := string(chartBytes)
+	for _, want := range []string{"ratchet chart: 2 repos", "testrepo", "second", "c-loc", "c-acc"} {
+		if !strings.Contains(chartStr, want) {
+			t.Errorf("chart HTML missing %q", want)
 		}
 	}
 

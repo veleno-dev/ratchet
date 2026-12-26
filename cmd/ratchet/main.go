@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/veleno-dev/ratchet/internal/analyze"
@@ -14,7 +17,7 @@ import (
 	"github.com/veleno-dev/ratchet/internal/source"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -30,6 +33,8 @@ func main() {
 		os.Exit(cmdWindow(os.Args[2:]))
 	case "replay":
 		os.Exit(cmdReplay(os.Args[2:]))
+	case "chart":
+		os.Exit(cmdChart(os.Args[2:]))
 	case "version", "-v", "--version":
 		fmt.Println("ratchet " + version)
 	case "-h", "--help", "help":
@@ -48,7 +53,8 @@ Usage:
   ratchet scan   [--ref <ref>] [--config <path>] [--format text|json|agent|github] [dir]
   ratchet diff   --base <ref> [--head <ref>] [--freeze csv] [--config <path>] [--format text|json|agent|github] [dir]
   ratchet window [--ref <ref>] [--commits N] [--since D] [--config <path>] [--format text|json|agent|github] [dir]
-  ratchet replay [--ref <ref>] [--step N] [--limit N] [--check window] [--commits N] [--since D] [--config <path>] [--format text|json] [dir]
+  ratchet replay [--ref <ref>] [--step N] [--limit N] [--check window] [--commits N] [--since D] [--ma N] [--name <label>] [--config <path>] [--format text|json|html] [dir]
+  ratchet chart  [--out <file>] <replay1.json> [replay2.json ...]
   ratchet version`)
 }
 
@@ -176,8 +182,10 @@ func cmdReplay(args []string) int {
 	check := fs.String("check", "", "optional check per checkpoint: window")
 	commitsN := fs.Int("commits", 0, "window size in commits when --check window")
 	since := fs.String("since", "", "window duration when --check window (e.g. 14d, 2w)")
+	ma := fs.Int("ma", 3, "moving average window size in checkpoints")
+	name := fs.String("name", "", "repo label for trends and HTML charts")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
-	format := fs.String("format", "text", "output format: text or json")
+	format := fs.String("format", "text", "output format: text, json, or html")
 	fs.Parse(args)
 	code, err := run.Replay(os.Stdout, run.ReplayOpts{
 		Dir:     targetDir(fs),
@@ -189,9 +197,51 @@ func cmdReplay(args []string) int {
 		Since:   *since,
 		Config:  *cfgPath,
 		Format:  *format,
+		MA:      *ma,
+		Name:    *name,
 	})
 	if err != nil {
 		return die(err)
 	}
 	return code
+}
+
+func cmdChart(args []string) int {
+	fs := flag.NewFlagSet("chart", flag.ExitOnError)
+	outPath := fs.String("out", "", "output HTML file (default: stdout)")
+	fs.Parse(args)
+	if fs.NArg() == 0 {
+		return die(fmt.Errorf("chart: provide at least one replay JSON file"))
+	}
+	results := make([]render.ReplayResult, 0, fs.NArg())
+	for _, p := range fs.Args() {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return die(err)
+		}
+		var res render.ReplayResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			return die(fmt.Errorf("chart: parse %s: %w", p, err))
+		}
+		if strings.TrimSpace(res.Repo) == "" {
+			res.Repo = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+		}
+		if res.MAWindow == 0 && len(res.Points) >= 2 {
+			render.ComputeReplayTrends(&res, 3)
+		}
+		results = append(results, res)
+	}
+	var w io.Writer = os.Stdout
+	if *outPath != "" {
+		f, err := os.Create(*outPath)
+		if err != nil {
+			return die(err)
+		}
+		defer f.Close()
+		w = f
+	}
+	if err := render.RenderChartHTML(w, results); err != nil {
+		return die(err)
+	}
+	return 0
 }

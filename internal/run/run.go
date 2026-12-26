@@ -3,6 +3,7 @@ package run
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -32,6 +33,8 @@ type ReplayOpts struct {
 	Since   string
 	Config  string
 	Format  string
+	MA      int
+	Name    string
 }
 
 func resolveWindow(cliCommits int, cliSince string, cfg config.Config) (commits int, since time.Duration, sinceLabel string, err error) {
@@ -169,7 +172,19 @@ func Replay(out io.Writer, opts ReplayOpts) (int, error) {
 		return rep, nil
 	}
 
-	res := render.ReplayResult{Check: opts.Check}
+	repoName := strings.TrimSpace(opts.Name)
+	if repoName == "" {
+		if abs, err := filepath.Abs(opts.Dir); err == nil {
+			repoName = filepath.Base(abs)
+		} else {
+			repoName = filepath.Base(opts.Dir)
+		}
+	}
+	res := render.ReplayResult{
+		Repo:  repoName,
+		Ref:   opts.Ref,
+		Check: opts.Check,
+	}
 	if opts.Check == "window" {
 		res.WindowRuleCounts = map[string]int{}
 	}
@@ -184,7 +199,7 @@ func Replay(out io.Writer, opts ReplayOpts) (int, error) {
 		}
 		_, maxCmd := rep.MaxCmdBin()
 		pt := render.ReplayPoint{
-			Index: i + 1, Date: c.Date, SHA: shortSHA(c.SHA),
+			Index: i + 1, Date: c.Date, Unix: c.Unix, SHA: shortSHA(c.SHA),
 			ProdLOC: rep.ProdLOC, Dirs: len(rep.AllDirs), MaxCmdLOC: maxCmd,
 			BigFiles: len(rep.BigFiles), GodTypes: len(rep.GodTypes),
 			TestOnly: len(rep.TestOnlyTypes), Parallels: len(rep.Parallels), Unwired: len(rep.UnwiredPkgs),
@@ -264,6 +279,7 @@ func Replay(out io.Writer, opts ReplayOpts) (int, error) {
 		res.AlertReason = fmt.Sprintf("sustained additive bloat: +%d / -%d prod LOC (%d%% deletion < 10%%)",
 			res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
 	}
+	render.ComputeReplayTrends(&res, opts.MA)
 	if err := render.Replay(out, opts.Format, res); err != nil {
 		return 2, err
 	}

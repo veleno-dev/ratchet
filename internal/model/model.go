@@ -5,9 +5,11 @@ import "strings"
 type Lang string
 
 const (
-	LangGo Lang = "go"
-	LangTS Lang = "ts"
-	LangPy Lang = "py"
+	LangGo  Lang = "go"
+	LangTS  Lang = "ts"
+	LangPy  Lang = "py"
+	LangGD  Lang = "gd"
+	LangCPP Lang = "cpp"
 )
 
 type SourceFile struct {

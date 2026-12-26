@@ -14,25 +14,34 @@ import (
 )
 
 type ReplayPoint struct {
-	Index      int            `json:"index"`
-	Date       string         `json:"date"`
-	SHA        string         `json:"sha"`
-	ProdLOC    int            `json:"prod_loc"`
-	Dirs       int            `json:"dirs"`
-	Added      int            `json:"added"`
-	Deleted    int            `json:"deleted"`
-	DelPct     int            `json:"del_pct"`
-	MaxCmdLOC  int            `json:"max_cmd_loc"`
-	BigFiles   int            `json:"big_files"`
-	GodTypes   int            `json:"god_types"`
-	TestOnly   int            `json:"test_only"`
-	Parallels  int            `json:"parallels"`
-	Unwired    int            `json:"unwired"`
-	FrozenLOC  int            `json:"frozen_loc,omitempty"`
-	Status     string         `json:"status,omitempty"`
-	BaseSHA    string         `json:"base_sha,omitempty"`
-	WinCommits int            `json:"window_commits,omitempty"`
-	AlertRules map[string]int `json:"alert_rules,omitempty"`
+	Index        int            `json:"index"`
+	Date         string         `json:"date"`
+	Unix         int64          `json:"unix,omitempty"`
+	SHA          string         `json:"sha"`
+	ProdLOC      int            `json:"prod_loc"`
+	Dirs         int            `json:"dirs"`
+	Added        int            `json:"added"`
+	Deleted      int            `json:"deleted"`
+	DelPct       int            `json:"del_pct"`
+	DeltaCommits int            `json:"delta_commits,omitempty"`
+	DeltaDays    float64        `json:"delta_days,omitempty"`
+	NetLOC       int            `json:"net_loc,omitempty"`
+	VelPerCommit float64        `json:"vel_per_commit,omitempty"`
+	VelPerDay    float64        `json:"vel_per_day,omitempty"`
+	MAVel        float64        `json:"ma_vel,omitempty"`
+	MADelPct     float64        `json:"ma_del_pct,omitempty"`
+	Accel        float64        `json:"accel,omitempty"`
+	MaxCmdLOC    int            `json:"max_cmd_loc"`
+	BigFiles     int            `json:"big_files"`
+	GodTypes     int            `json:"god_types"`
+	TestOnly     int            `json:"test_only"`
+	Parallels    int            `json:"parallels"`
+	Unwired      int            `json:"unwired"`
+	FrozenLOC    int            `json:"frozen_loc,omitempty"`
+	Status       string         `json:"status,omitempty"`
+	BaseSHA      string         `json:"base_sha,omitempty"`
+	WinCommits   int            `json:"window_commits,omitempty"`
+	AlertRules   map[string]int `json:"alert_rules,omitempty"`
 }
 
 type ReplayFirstAlert struct {
@@ -43,10 +52,19 @@ type ReplayFirstAlert struct {
 }
 
 type ReplayResult struct {
+	Repo             string            `json:"repo,omitempty"`
+	Ref              string            `json:"ref,omitempty"`
+	MAWindow         int               `json:"ma_window,omitempty"`
 	Points           []ReplayPoint     `json:"points"`
 	TotalAdded       int               `json:"total_added"`
 	TotalDeleted     int               `json:"total_deleted"`
 	TotalDelPct      int               `json:"total_del_pct"`
+	PeakProdLOC      int               `json:"peak_prod_loc,omitempty"`
+	PeakVel          float64           `json:"peak_vel,omitempty"`
+	PeakAccel        float64           `json:"peak_accel,omitempty"`
+	EndVel           float64           `json:"end_vel,omitempty"`
+	EndAccel         float64           `json:"end_accel,omitempty"`
+	EndMADelPct      float64           `json:"end_ma_del_pct,omitempty"`
 	BloatAlert       bool              `json:"bloat_alert"`
 	AlertReason      string            `json:"alert_reason,omitempty"`
 	Check            string            `json:"check,omitempty"`
@@ -80,7 +98,7 @@ func Scan(w io.Writer, format, label string, rep model.Report, viols []model.Vio
 	}
 
 	var langParts []string
-	for _, l := range []model.Lang{model.LangGo, model.LangTS, model.LangPy} {
+	for _, l := range []model.Lang{model.LangGo, model.LangTS, model.LangPy, model.LangGD, model.LangCPP} {
 		if n := rep.ProdLOCByLang[l]; n > 0 {
 			langParts = append(langParts, fmt.Sprintf("%s=%d", l, n))
 		}
@@ -275,28 +293,41 @@ func formatRuleCounts(m map[string]int) string {
 }
 
 func Replay(w io.Writer, format string, res ReplayResult) error {
-	if format == "json" {
+	switch format {
+	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(res)
+	case "html":
+		return RenderReplayHTML(w, res)
 	}
 
 	if res.Check == "window" {
-		fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %-6s %-8s %3s %s\n",
-			"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "STATUS", "BASE", "WIN", "ALERTS")
-		for _, p := range res.Points {
+		fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %7s %7s %7s %-6s %-8s %3s %s\n",
+			"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "VEL/C", "MA", "ACC", "STATUS", "BASE", "WIN", "ALERTS")
+		for i, p := range res.Points {
 			ad := "-"
 			if p.Added > 0 || p.Deleted > 0 {
 				ad = fmt.Sprintf("+%d/-%d (%d%%)", p.Added, p.Deleted, p.DelPct)
+			}
+			velS, maS, accS := "-", "-", "-"
+			if i > 0 {
+				velS = fmt.Sprintf("%.1f", p.VelPerCommit)
+				maS = fmt.Sprintf("%.1f", p.MAVel)
+			}
+			if i >= 2 {
+				accS = fmt.Sprintf("%+.1f", p.Accel)
 			}
 			base := p.BaseSHA
 			if base == "" {
 				base = "-"
 			}
-			fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %-6s %-8s %3d %s\n",
-				p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, p.Status, base, p.WinCommits, formatRuleCounts(p.AlertRules))
+			fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %7s %7s %7s %-6s %-8s %3d %s\n",
+				p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, velS, maS, accS, p.Status, base, p.WinCommits, formatRuleCounts(p.AlertRules))
 		}
 		fmt.Fprintf(w, "window total: +%d / -%d prod LOC (%d%% deletion)\n", res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
+		fmt.Fprintf(w, "trend: peak_vel=%.1f peak_accel=%+.1f end_vel=%.1f end_ma_del=%.1f%%\n",
+			res.PeakVel, res.PeakAccel, res.EndVel, res.EndMADelPct)
 		fmt.Fprintf(w, "window check: %d/%d checkpoints alerted\n", res.AlertCheckpoints, len(res.Points))
 		if len(res.WindowRuleCounts) > 0 {
 			fmt.Fprintf(w, "alert rules: %s\n", formatRuleCounts(res.WindowRuleCounts))
@@ -311,17 +342,27 @@ func Replay(w io.Writer, format string, res ReplayResult) error {
 		return nil
 	}
 
-	fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %6s %4s %4s %4s %4s %4s\n",
-		"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "MAXCMD", "BIGF", "GOD", "TONL", "PARA", "UNWR")
-	for _, p := range res.Points {
+	fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %7s %7s %7s %6s %4s %4s %4s %4s %4s\n",
+		"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "VEL/C", "MA", "ACC", "MAXCMD", "BIGF", "GOD", "TONL", "PARA", "UNWR")
+	for i, p := range res.Points {
 		ad := "-"
 		if p.Added > 0 || p.Deleted > 0 {
 			ad = fmt.Sprintf("+%d/-%d (%d%%)", p.Added, p.Deleted, p.DelPct)
 		}
-		fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %6d %4d %4d %4d %4d %4d\n",
-			p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, p.MaxCmdLOC, p.BigFiles, p.GodTypes, p.TestOnly, p.Parallels, p.Unwired)
+		velS, maS, accS := "-", "-", "-"
+		if i > 0 {
+			velS = fmt.Sprintf("%.1f", p.VelPerCommit)
+			maS = fmt.Sprintf("%.1f", p.MAVel)
+		}
+		if i >= 2 {
+			accS = fmt.Sprintf("%+.1f", p.Accel)
+		}
+		fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %7s %7s %7s %6d %4d %4d %4d %4d %4d\n",
+			p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, velS, maS, accS, p.MaxCmdLOC, p.BigFiles, p.GodTypes, p.TestOnly, p.Parallels, p.Unwired)
 	}
 	fmt.Fprintf(w, "window total: +%d / -%d prod LOC (%d%% deletion)\n", res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
+	fmt.Fprintf(w, "trend: peak_vel=%.1f peak_accel=%+.1f end_vel=%.1f end_ma_del=%.1f%%\n",
+		res.PeakVel, res.PeakAccel, res.EndVel, res.EndMADelPct)
 	if res.BloatAlert {
 		fmt.Fprintf(w, "ALERT: %s\n", res.AlertReason)
 	}
