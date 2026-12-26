@@ -53,6 +53,14 @@ type ImportRule struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+type ProtectRule struct {
+	Path       string   `json:"path"`
+	AllowFiles []string `json:"allow_files,omitempty"`
+	MaxFiles   int      `json:"max_files,omitempty"`
+	MaxLOC     int      `json:"max_loc,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
+}
+
 type Waiver struct {
 	Rule   string `json:"rule"`
 	Target string `json:"target"`
@@ -60,14 +68,15 @@ type Waiver struct {
 }
 
 type Config struct {
-	Version       int          `json:"version"`
-	Exclude       []string     `json:"exclude"`
-	Caps          Caps         `json:"caps"`
-	Slack         Slack        `json:"slack"`
-	Window        Window       `json:"window"`
-	Freeze        []FreezeRule `json:"freeze"`
-	ForbidImports []ImportRule `json:"forbid_imports"`
-	Waivers       []Waiver     `json:"waivers"`
+	Version       int           `json:"version"`
+	Exclude       []string      `json:"exclude"`
+	Caps          Caps          `json:"caps"`
+	Slack         Slack         `json:"slack"`
+	Window        Window        `json:"window"`
+	Freeze        []FreezeRule  `json:"freeze"`
+	ForbidImports []ImportRule  `json:"forbid_imports"`
+	Protect       []ProtectRule `json:"protect"`
+	Waivers       []Waiver      `json:"waivers"`
 }
 
 func Default() Config {
@@ -195,6 +204,26 @@ func (c *Config) Validate() error {
 	for i, r := range c.ForbidImports {
 		if strings.TrimSpace(r.From) == "" || strings.TrimSpace(r.To) == "" {
 			return fmt.Errorf("forbid_imports[%d]: from and to are required", i)
+		}
+	}
+	for i, p := range c.Protect {
+		trimmedPath := strings.TrimSpace(p.Path)
+		if trimmedPath == "" {
+			return fmt.Errorf("protect[%d]: path is required", i)
+		}
+		if strings.Trim(trimmedPath, "/") == "" {
+			return fmt.Errorf("protect[%d]: path must not be slash-only", i)
+		}
+		if p.MaxFiles < 0 || p.MaxLOC < 0 {
+			return fmt.Errorf("protect[%d]: max_files and max_loc must be non-negative", i)
+		}
+		if len(p.AllowFiles) == 0 && p.MaxFiles == 0 && p.MaxLOC == 0 {
+			return fmt.Errorf("protect[%d]: at least one of allow_files, max_files, or max_loc is required", i)
+		}
+		for j, pat := range p.AllowFiles {
+			if strings.TrimSpace(pat) == "" {
+				return fmt.Errorf("protect[%d]: allow_files[%d] must not be empty", i, j)
+			}
 		}
 	}
 	for i, w := range c.Waivers {

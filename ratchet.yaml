@@ -19,3 +19,10 @@ forbid_imports:
   - from: "internal/lang/**"
     to: "internal/analyze/**"
     reason: "extractors must stay independent of analyzer"
+
+protect:
+  - path: "cmd/*"
+    allow_files: ["main.go"]
+    max_files: 1
+    max_loc: 300
+    reason: "keep cmd entrypoints thin"

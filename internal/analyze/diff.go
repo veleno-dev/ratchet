@@ -75,6 +75,7 @@ func ScanViolations(rep model.Report, cfg config.Config) []model.Violation {
 			fmt.Sprintf("Remove import of %s from %s and depend on the allowed public boundary instead.", fi.Import, fi.From),
 			1)
 	}
+	out = append(out, protectScanViolations(rep, cfg)...)
 	return out
 }
 
@@ -225,5 +226,6 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 		}
 	}
 
+	out = append(out, protectDiffViolations(base, head, cfg)...)
 	return out
 }
