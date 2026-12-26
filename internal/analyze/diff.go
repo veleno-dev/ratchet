@@ -76,6 +76,7 @@ func ScanViolations(rep model.Report, cfg config.Config) []model.Violation {
 			1)
 	}
 	out = append(out, protectScanViolations(rep, cfg)...)
+	out = append(out, qualityScanViolations(rep, cfg)...)
 	return out
 }
 
@@ -227,5 +228,6 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 	}
 
 	out = append(out, protectDiffViolations(base, head, cfg)...)
+	out = append(out, qualityDiffViolations(base, head, cfg)...)
 	return out
 }

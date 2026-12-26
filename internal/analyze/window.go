@@ -177,7 +177,8 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 	winCfg.Slack.GodMethods = cfg.Window.GodMethods
 	for _, v := range Diff(baseRep, headRep, winCfg) {
 		switch v.Rule {
-		case "god-type", "test-only-prod", "parallel-impl", "unwired-pkg", "forbid-import", "protect-file", "protect-files", "protect-loc":
+		case "god-type", "test-only-prod", "parallel-impl", "unwired-pkg", "forbid-import", "protect-file", "protect-files", "protect-loc",
+			"forbidden-suffix", "test-name", "telescoping-wrapper", "file-hygiene", "code-golf", "func-complexity", "func-params", "func-tail":
 			rep.Violations = append(rep.Violations, v)
 		}
 	}

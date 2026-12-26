@@ -26,9 +26,10 @@ Runs `ratchet diff --base origin/${{ github.base_ref }} --format github` on pull
 ```sh
 # PR CI gate — fails only on regressions against base ref
 # Formats: text (default), json, agent (actionable fix list), github (annotations + step summary)
+# Pass --fail-on-warn to exit 1 when warnings (e.g. quality rules in warn mode) are reported.
 ratchet diff --base origin/main --format github
 
-# Snapshot audit (fails on any threshold breach; great for dogfooding)
+# Snapshot audit (fails on any error; pass --fail-on-warn to fail on warnings too)
 ratchet scan .
 
 # Sliding-window cumulative bloat & churn check across last N merges or duration
@@ -63,6 +64,14 @@ ratchet replay --check window --since 14d --step 10 --limit 0 .
 | `protect-files` | Go, TS, Py | Prod file count exceeding `max_files` in a protected scope (zero slack) |
 | `protect-loc` | Go, TS, Py | Prod LOC exceeding `max_loc` in a protected scope (zero slack) |
 | `forbid-import` | Go, TS, Py | Forbidden import edge matching `from` -> `to` globs |
+| `forbidden-suffix` | Go | Types ending in `Iface`/`Interface`/`Impl`/`Helper`/`Util` or struct fields ending in `JSON` (default `warn`) |
+| `test-name` | Go | Overlong or prose-sentence `Test*` names (default `warn`) |
+| `telescoping-wrapper` | Go | `<A>With<Rest>` wrappers delegating directly to `<A>` (default `warn`) |
+| `file-hygiene` | Go | Junk-drawer filenames (`util.go`, `helpers.go`, etc.) or mixed naming conventions (default `warn`) |
+| `code-golf` | Go | `map[bool]...{...}[...]`, vowelless 2–4 char names, or unrelated multi-assignments (default `warn`) |
+| `func-complexity` | Go | Production function cognitive complexity above cap (default `warn`) |
+| `func-params` | Go | Production function parameter count above cap (default `warn`) |
+| `func-tail` | Go | Production function LOC tail (`p95`/`p99`) growth or new oversized function (default `warn`) |
 | `zero-targets` | All | Fail-closed when zero source files are scanned |
 
 ## Configuration (`ratchet.yaml`)
@@ -104,6 +113,25 @@ window:
   churn_commits: 4
   max_new_dirs: 8
   god_methods: 6
+
+# Go quality rules (mode and per-rule overrides accept "warn", "error", or "off")
+quality:
+  mode: warn
+  # forbidden_suffix: warn
+  # test_name: warn
+  # telescoping_wrapper: warn
+  # file_hygiene: warn
+  # code_golf: warn
+  # func_complexity: warn
+  # func_params: warn
+  # func_tail: warn
+  max_test_chars: 50
+  max_test_words: 7
+  max_test_run_words: 5
+  max_cognitive: 18
+  max_params: 5
+  new_func_loc: 90
+  tail_min_funcs: 20
 
 freeze:
   - path: "legacy/old-service"

@@ -12,6 +12,11 @@ const (
 	LangCPP Lang = "cpp"
 )
 
+const (
+	SeverityError = "error"
+	SeverityWarn  = "warn"
+)
+
 type SourceFile struct {
 	Path string
 	Data []byte
@@ -91,6 +96,35 @@ type ImportViolation struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+type QualityFinding struct {
+	Rule    string `json:"rule"`
+	Key     string `json:"key"`
+	Target  string `json:"target"`
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Message string `json:"message"`
+	Fix     string `json:"fix,omitempty"`
+}
+
+type FuncMetric struct {
+	Key       string `json:"key"`
+	File      string `json:"file"`
+	Line      int    `json:"line"`
+	Name      string `json:"name"`
+	LOC       int    `json:"loc"`
+	Params    int    `json:"params"`
+	Cognitive int    `json:"cognitive"`
+	IsTest    bool   `json:"is_test"`
+}
+
+type FuncTailStats struct {
+	Count int `json:"count"`
+	P50   int `json:"p50"`
+	P95   int `json:"p95"`
+	P99   int `json:"p99"`
+	Max   int `json:"max"`
+}
+
 type Report struct {
 	FileCount        int               `json:"file_count"`
 	ProdLOC          int               `json:"prod_loc"`
@@ -107,16 +141,44 @@ type Report struct {
 	TestOnlyTypes    []TypeSummary     `json:"test_only_types"`
 	Parallels        []ParallelPair    `json:"parallels"`
 	ForbiddenImports []ImportViolation `json:"forbidden_imports"`
+	QualityFindings  []QualityFinding  `json:"quality_findings,omitempty"`
+	FuncMetrics      []FuncMetric      `json:"-"`
+	FuncTail         FuncTailStats     `json:"func_tail,omitempty"`
 }
 
 type Violation struct {
-	Rule    string `json:"rule"`
-	Target  string `json:"target"`
-	File    string `json:"file,omitempty"`
-	Message string `json:"message"`
-	Fix     string `json:"fix,omitempty"`
-	Base    int    `json:"base,omitempty"`
-	Head    int    `json:"head,omitempty"`
+	Rule     string `json:"rule"`
+	Severity string `json:"severity,omitempty"`
+	Target   string `json:"target"`
+	File     string `json:"file,omitempty"`
+	Line     int    `json:"line,omitempty"`
+	Message  string `json:"message"`
+	Fix      string `json:"fix,omitempty"`
+	Base     int    `json:"base,omitempty"`
+	Head     int    `json:"head,omitempty"`
+}
+
+func (v Violation) IsWarning() bool {
+	return v.Severity == SeverityWarn
+}
+
+func CountBySeverity(viols []Violation) (errors, warnings int) {
+	for _, v := range viols {
+		if v.IsWarning() {
+			warnings++
+		} else {
+			errors++
+		}
+	}
+	return errors, warnings
+}
+
+func ShouldFail(viols []Violation, failOnWarn bool) bool {
+	errors, warnings := CountBySeverity(viols)
+	if errors > 0 {
+		return true
+	}
+	return failOnWarn && warnings > 0
 }
 
 func (r Report) OverCapCmdBins(maxCmdLOC int) []string {

@@ -93,6 +93,7 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 	for _, edge := range goRes.ImportEdges {
 		checkImport(edge.FromFile, edge.ImportPath, edge.TargetDir)
 	}
+	applyGoQuality(&rep, goRes)
 
 	// Go reachability from main packages
 	reachable := map[string]bool{}
