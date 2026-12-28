@@ -18,6 +18,11 @@ var qualityRuleSet = map[string]bool{
 	"func-complexity":     true,
 	"func-params":         true,
 	"func-tail":           true,
+	"ast-clone":           true,
+	"near-duplicate":      true,
+	"pkg-hub":             true,
+	"pkg-island":          true,
+	"file-import-weight":  true,
 }
 
 func isQualityRule(rule string) bool {

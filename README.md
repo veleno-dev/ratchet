@@ -64,14 +64,19 @@ ratchet replay --check window --since 14d --step 10 --limit 0 .
 | `protect-files` | Go, TS, Py | Prod file count exceeding `max_files` in a protected scope (zero slack) |
 | `protect-loc` | Go, TS, Py | Prod LOC exceeding `max_loc` in a protected scope (zero slack) |
 | `forbid-import` | Go, TS, Py | Forbidden import edge matching `from` -> `to` globs |
-| `forbidden-suffix` | Go | Types ending in `Iface`/`Interface`/`Impl`/`Helper`/`Util` or struct fields ending in `JSON` (default `warn`) |
+| `forbidden-suffix` | Go | Types ending in `Iface`/`Interface`/`Impl`/`Helper`/`Util` or struct fields ending in `JSON` (default `error`) |
 | `test-name` | Go | Overlong or prose-sentence `Test*` names (default `warn`) |
-| `telescoping-wrapper` | Go | `<A>With<Rest>` wrappers delegating directly to `<A>` (default `warn`) |
-| `file-hygiene` | Go | Junk-drawer filenames (`util.go`, `helpers.go`, etc.) or mixed naming conventions (default `warn`) |
-| `code-golf` | Go | `map[bool]...{...}[...]`, vowelless 2–4 char names, or unrelated multi-assignments (default `warn`) |
+| `telescoping-wrapper` | Go | `<A>With<Rest>` wrappers delegating directly to `<A>` (default `error`) |
+| `file-hygiene` | Go | Junk-drawer filenames (`util.go`, `helpers.go`, etc.) or mixed naming conventions (default `error`) |
+| `code-golf` | Go | `map[bool]...{...}[...]`, vowelless 2–4 char names, or unrelated multi-assignments (default `error`) |
 | `func-complexity` | Go | Production function cognitive complexity above cap (default `warn`) |
 | `func-params` | Go | Production function parameter count above cap (default `warn`) |
 | `func-tail` | Go | Production function LOC tail (`p95`/`p99`) growth or new oversized function (default `warn`) |
+| `ast-clone` | Go | Structurally identical AST blocks across files above token threshold (default `warn`) |
+| `near-duplicate` | All | Non-test prod files with normalized-line similarity above threshold (default `warn`) |
+| `pkg-hub` | Go | Internal package with both fan-in and fan-out at or above threshold (default `warn`) |
+| `pkg-island` | Go | Package with disconnected prod file components (default `warn`) |
+| `file-import-weight` | Go | Prod file using more distinct imported symbols than cap (default `warn`) |
 | `zero-targets` | All | Fail-closed when zero source files are scanned |
 
 ## Configuration (`ratchet.yaml`)
@@ -114,17 +119,23 @@ window:
   max_new_dirs: 8
   god_methods: 6
 
-# Go quality rules (mode and per-rule overrides accept "warn", "error", or "off")
+# Go & cross-language quality rules (mode and per-rule overrides accept "warn", "error", or "off")
+# Defaults: forbidden_suffix, telescoping_wrapper, file_hygiene, code_golf = error; others = warn.
 quality:
-  mode: warn
-  # forbidden_suffix: warn
+  # mode: warn
+  # forbidden_suffix: error
   # test_name: warn
-  # telescoping_wrapper: warn
-  # file_hygiene: warn
-  # code_golf: warn
+  # telescoping_wrapper: error
+  # file_hygiene: error
+  # code_golf: error
   # func_complexity: warn
   # func_params: warn
   # func_tail: warn
+  # ast_clone: warn
+  # near_duplicate: warn
+  # pkg_hub: warn
+  # pkg_island: warn
+  # file_import_weight: warn
   max_test_chars: 50
   max_test_words: 7
   max_test_run_words: 5
@@ -132,6 +143,13 @@ quality:
   max_params: 5
   new_func_loc: 90
   tail_min_funcs: 20
+  clone_min_tokens: 45
+  near_dup_pct: 85
+  near_dup_min_lines: 25
+  hub_min_fan_in: 5
+  hub_min_fan_out: 5
+  island_min_files: 4
+  max_file_import_syms: 40
 
 freeze:
   - path: "legacy/old-service"

@@ -125,25 +125,43 @@ type FuncTailStats struct {
 	Max   int `json:"max"`
 }
 
+type PkgHubMetric struct {
+	Pkg    string `json:"pkg"`
+	Dir    string `json:"dir"`
+	FanIn  int    `json:"fan_in"`
+	FanOut int    `json:"fan_out"`
+}
+
+type PkgIslandMetric struct {
+	Pkg     string `json:"pkg"`
+	Dir     string `json:"dir"`
+	Files   int    `json:"files"`
+	Islands int    `json:"islands"`
+}
+
 type Report struct {
-	FileCount        int               `json:"file_count"`
-	ProdLOC          int               `json:"prod_loc"`
-	TestLOC          int               `json:"test_loc"`
-	ProdLOCByLang    map[Lang]int      `json:"prod_loc_by_lang"`
-	CmdBins          map[string]int    `json:"cmd_bins"`
-	DirLOC           map[string]int    `json:"dir_loc"`
-	FileLOC          map[string]int    `json:"-"`
-	BigFiles         []FileSize        `json:"big_files"`
-	AllDirs          []string          `json:"all_dirs"`
-	InternalPkgs     []string          `json:"internal_pkgs"`
-	UnwiredPkgs      []string          `json:"unwired_pkgs"`
-	GodTypes         []TypeSummary     `json:"god_types"`
-	TestOnlyTypes    []TypeSummary     `json:"test_only_types"`
-	Parallels        []ParallelPair    `json:"parallels"`
-	ForbiddenImports []ImportViolation `json:"forbidden_imports"`
-	QualityFindings  []QualityFinding  `json:"quality_findings,omitempty"`
-	FuncMetrics      []FuncMetric      `json:"-"`
-	FuncTail         FuncTailStats     `json:"func_tail,omitempty"`
+	FileCount         int               `json:"file_count"`
+	ProdLOC           int               `json:"prod_loc"`
+	TestLOC           int               `json:"test_loc"`
+	ProdLOCByLang     map[Lang]int      `json:"prod_loc_by_lang"`
+	CmdBins           map[string]int    `json:"cmd_bins"`
+	DirLOC            map[string]int    `json:"dir_loc"`
+	FileLOC           map[string]int    `json:"-"`
+	FileImportWeights map[string]int    `json:"-"`
+	BigFiles          []FileSize        `json:"big_files"`
+	AllDirs           []string          `json:"all_dirs"`
+	InternalPkgs      []string          `json:"internal_pkgs"`
+	UnwiredPkgs       []string          `json:"unwired_pkgs"`
+	GodTypes          []TypeSummary     `json:"god_types"`
+	TestOnlyTypes     []TypeSummary     `json:"test_only_types"`
+	Parallels         []ParallelPair    `json:"parallels"`
+	ForbiddenImports  []ImportViolation `json:"forbidden_imports"`
+	QualityFindings   []QualityFinding  `json:"quality_findings,omitempty"`
+	FuncMetrics       []FuncMetric      `json:"-"`
+	FuncTail          FuncTailStats     `json:"func_tail,omitempty"`
+	PkgHubs           []PkgHubMetric    `json:"pkg_hubs,omitempty"`
+	PkgIslands        []PkgIslandMetric `json:"pkg_islands,omitempty"`
+	NearDuplicates    []QualityFinding  `json:"near_duplicates,omitempty"`
 }
 
 type Violation struct {

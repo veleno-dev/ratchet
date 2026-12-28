@@ -303,7 +303,9 @@ func Replay(w io.Writer, format string, res ReplayResult) error {
 			if p.Added > 0 || p.Deleted > 0 {
 				ad = fmt.Sprintf("+%d/-%d (%d%%)", p.Added, p.Deleted, p.DelPct)
 			}
-			velS, maS, accS := "-", "-", "-"
+			velS := "-"
+			maS := "-"
+			accS := "-"
 			if i > 0 {
 				velS = fmt.Sprintf("%.1f", p.VelPerCommit)
 				maS = fmt.Sprintf("%.1f", p.MAVel)
@@ -342,7 +344,9 @@ func Replay(w io.Writer, format string, res ReplayResult) error {
 		if p.Added > 0 || p.Deleted > 0 {
 			ad = fmt.Sprintf("+%d/-%d (%d%%)", p.Added, p.Deleted, p.DelPct)
 		}
-		velS, maS, accS := "-", "-", "-"
+		velS := "-"
+		maS := "-"
+		accS := "-"
 		if i > 0 {
 			velS = fmt.Sprintf("%.1f", p.VelPerCommit)
 			maS = fmt.Sprintf("%.1f", p.MAVel)

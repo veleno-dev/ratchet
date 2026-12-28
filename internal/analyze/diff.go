@@ -77,6 +77,7 @@ func ScanViolations(rep model.Report, cfg config.Config) []model.Violation {
 	}
 	out = append(out, protectScanViolations(rep, cfg)...)
 	out = append(out, qualityScanViolations(rep, cfg)...)
+	out = append(out, couplingScanViolations(rep, cfg)...)
 	return out
 }
 
@@ -228,6 +229,7 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 	}
 
 	out = append(out, protectDiffViolations(base, head, cfg)...)
-	out = append(out, qualityDiffViolations(base, head, cfg)...)
+	out = append(out, reblameASTClones(qualityDiffViolations(base, head, cfg), base, head, cfg)...)
+	out = append(out, couplingDiffViolations(base, head, cfg)...)
 	return out
 }
