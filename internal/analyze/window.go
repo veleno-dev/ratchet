@@ -180,7 +180,7 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 		switch v.Rule {
 		case "god-type", "test-only-prod", "parallel-impl", "unwired-pkg", "forbid-import", "protect-file", "protect-files", "protect-loc",
 			"forbidden-suffix", "test-name", "telescoping-wrapper", "file-hygiene", "code-golf", "func-complexity", "func-params", "func-tail",
-			"ast-clone", "near-duplicate", "pkg-hub", "pkg-island", "file-import-weight":
+			"ast-clone", "near-duplicate", "pkg-hub", "pkg-island", "file-import-weight", "ref-drop", "ref-explosion":
 			rep.Violations = append(rep.Violations, v)
 		}
 	}
@@ -227,6 +227,12 @@ func errorWorsened(baseWin, headWin WindowReport, baseErrors, headErrors map[vio
 			}
 			continue
 		}
+		if key.rule == "ref-drop" {
+			if headViolation.Head < baseViolation.Head {
+				return true
+			}
+			continue
+		}
 		if headViolation.Head > baseViolation.Head {
 			return true
 		}
@@ -244,6 +250,12 @@ func errorImproved(baseWin, headWin WindowReport, baseErrors, headErrors map[vio
 		}
 		if key.rule == "window-bloat-budget" {
 			if headWin.DelPct > baseWin.DelPct && headNet < baseNet {
+				return true
+			}
+			continue
+		}
+		if key.rule == "ref-drop" {
+			if headViolation.Head > baseViolation.Head {
 				return true
 			}
 			continue

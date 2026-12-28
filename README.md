@@ -77,6 +77,11 @@ ratchet replay --check window --since 14d --step 10 --limit 0 .
 | `pkg-hub` | Go | Internal package with both fan-in and fan-out at or above threshold (default `warn`) |
 | `pkg-island` | Go | Package with disconnected prod file components (default `warn`) |
 | `file-import-weight` | Go | Prod file using more distinct imported symbols than cap (default `warn`) |
+| `churn-hotspot` | All | Frequently churned file with high cognitive complexity or size (default `warn`) |
+| `temp-spike` | All | Existing file with sudden recent commit spike (default `warn`) |
+| `temporal-coupling` | All | Files co-changing frequently without a code/import edge (default `warn`) |
+| `ref-drop` | All | Existing type/file whose inbound prod refs drop sharply to <= 1 (default `warn`) |
+| `ref-explosion` | All | Brand-new type/file with high inbound prod fan-in (default `warn`) |
 | `zero-targets` | All | Fail-closed when zero source files are scanned |
 
 ## Configuration (`ratchet.yaml`)
@@ -136,6 +141,11 @@ quality:
   # pkg_hub: warn
   # pkg_island: warn
   # file_import_weight: warn
+  # churn_hotspot: warn
+  # temp_spike: warn
+  # temporal_coupling: warn
+  # ref_drop: warn
+  # ref_explosion: warn
   max_test_chars: 50
   max_test_words: 7
   max_test_run_words: 5
@@ -150,6 +160,16 @@ quality:
   hub_min_fan_out: 5
   island_min_files: 4
   max_file_import_syms: 40
+  history_commits: 50
+  hotspot_min_churn: 8
+  hotspot_min_cognitive: 20
+  temp_spike_recent: 10
+  temp_spike_min_recent: 4
+  coupling_min_commits: 5
+  coupling_min_pct: 60
+  coupling_max_commit_files: 30
+  ref_drop_min_base: 8
+  ref_explosion_min: 12
 
 freeze:
   - path: "legacy/old-service"

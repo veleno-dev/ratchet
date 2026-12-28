@@ -23,6 +23,11 @@ var qualityRuleSet = map[string]bool{
 	"pkg-hub":             true,
 	"pkg-island":          true,
 	"file-import-weight":  true,
+	"churn-hotspot":       true,
+	"temp-spike":          true,
+	"temporal-coupling":   true,
+	"ref-drop":            true,
+	"ref-explosion":       true,
 }
 
 func isQualityRule(rule string) bool {

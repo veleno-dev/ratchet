@@ -95,6 +95,7 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 	}
 	applyGoQuality(&rep, goRes)
 	applyGoCoupling(&rep, goRes, files, cfg)
+	recordGoRefFacts(&rep, goRes)
 
 	// Go reachability from main packages
 	reachable := map[string]bool{}
@@ -237,6 +238,7 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 			testRefs int
 		}
 		byDir := map[string][]*scriptType{}
+		recordScriptFileRefs(&rep, facts)
 		for _, ff := range facts {
 			if ff.IsTest {
 				continue
@@ -286,6 +288,7 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 					ProdRefs: otherProd,
 					TestRefs: testRefs,
 				}
+				recordScriptTypeRef(&rep, summary)
 				if len(mset) >= caps.GodMethods {
 					rep.GodTypes = append(rep.GodTypes, summary)
 				}

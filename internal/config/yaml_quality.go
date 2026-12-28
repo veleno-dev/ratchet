@@ -34,6 +34,16 @@ func (q Quality) RuleMode(rule string) string {
 		override = q.PkgIsland
 	case "file-import-weight":
 		override = q.FileImportWeight
+	case "churn-hotspot":
+		override = q.ChurnHotspot
+	case "temp-spike":
+		override = q.TempSpike
+	case "temporal-coupling":
+		override = q.TemporalCoupling
+	case "ref-drop":
+		override = q.RefDrop
+	case "ref-explosion":
+		override = q.RefExplosion
 	}
 	if override != "" {
 		return override
@@ -72,6 +82,11 @@ func (q Quality) Validate() error {
 		{"quality.pkg_hub", q.PkgHub},
 		{"quality.pkg_island", q.PkgIsland},
 		{"quality.file_import_weight", q.FileImportWeight},
+		{"quality.churn_hotspot", q.ChurnHotspot},
+		{"quality.temp_spike", q.TempSpike},
+		{"quality.temporal_coupling", q.TemporalCoupling},
+		{"quality.ref_drop", q.RefDrop},
+		{"quality.ref_explosion", q.RefExplosion},
 	}
 	for _, field := range modes {
 		if !validQualityMode(field.value) {
@@ -96,6 +111,16 @@ func (q Quality) Validate() error {
 		{"quality.hub_min_fan_out", q.HubMinFanOut},
 		{"quality.island_min_files", q.IslandMinFiles},
 		{"quality.max_file_import_syms", q.MaxFileImportSyms},
+		{"quality.history_commits", q.HistoryCommits},
+		{"quality.hotspot_min_churn", q.HotspotMinChurn},
+		{"quality.hotspot_min_cognitive", q.HotspotMinCognitive},
+		{"quality.temp_spike_recent", q.TempSpikeRecent},
+		{"quality.temp_spike_min_recent", q.TempSpikeMinRecent},
+		{"quality.coupling_min_commits", q.CouplingMinCommits},
+		{"quality.coupling_min_pct", q.CouplingMinPct},
+		{"quality.coupling_max_commit_files", q.CouplingMaxCommitFiles},
+		{"quality.ref_drop_min_base", q.RefDropMinBase},
+		{"quality.ref_explosion_min", q.RefExplosionMin},
 	}
 	for _, field := range thresholds {
 		if field.value < 0 {
@@ -104,6 +129,9 @@ func (q Quality) Validate() error {
 	}
 	if q.NearDupPct > 100 {
 		return fmt.Errorf("quality.near_dup_pct: must be <= 100, got %d", q.NearDupPct)
+	}
+	if q.CouplingMinPct > 100 {
+		return fmt.Errorf("quality.coupling_min_pct: must be <= 100, got %d", q.CouplingMinPct)
 	}
 	return nil
 }
@@ -143,8 +171,20 @@ func parseQualityLine(quality *Quality, trimmed string, lineNo int) error {
 		quality.PkgIsland = value
 	case "file_import_weight":
 		quality.FileImportWeight = value
+	case "churn_hotspot":
+		quality.ChurnHotspot = value
+	case "temp_spike":
+		quality.TempSpike = value
+	case "temporal_coupling":
+		quality.TemporalCoupling = value
+	case "ref_drop":
+		quality.RefDrop = value
+	case "ref_explosion":
+		quality.RefExplosion = value
 	case "max_test_chars", "max_test_words", "max_test_run_words", "max_cognitive", "max_params", "new_func_loc", "tail_min_funcs",
-		"clone_min_tokens", "near_dup_pct", "near_dup_min_lines", "hub_min_fan_in", "hub_min_fan_out", "island_min_files", "max_file_import_syms":
+		"clone_min_tokens", "near_dup_pct", "near_dup_min_lines", "hub_min_fan_in", "hub_min_fan_out", "island_min_files", "max_file_import_syms",
+		"history_commits", "hotspot_min_churn", "hotspot_min_cognitive", "temp_spike_recent", "temp_spike_min_recent",
+		"coupling_min_commits", "coupling_min_pct", "coupling_max_commit_files", "ref_drop_min_base", "ref_explosion_min":
 		num, err := strconv.Atoi(value)
 		if err != nil || num < 0 {
 			return fmt.Errorf("line %d: invalid integer %q for quality.%s", lineNo, val, key)
@@ -186,5 +226,25 @@ func setQualityThreshold(quality *Quality, key string, value int) {
 		quality.IslandMinFiles = value
 	case "max_file_import_syms":
 		quality.MaxFileImportSyms = value
+	case "history_commits":
+		quality.HistoryCommits = value
+	case "hotspot_min_churn":
+		quality.HotspotMinChurn = value
+	case "hotspot_min_cognitive":
+		quality.HotspotMinCognitive = value
+	case "temp_spike_recent":
+		quality.TempSpikeRecent = value
+	case "temp_spike_min_recent":
+		quality.TempSpikeMinRecent = value
+	case "coupling_min_commits":
+		quality.CouplingMinCommits = value
+	case "coupling_min_pct":
+		quality.CouplingMinPct = value
+	case "coupling_max_commit_files":
+		quality.CouplingMaxCommitFiles = value
+	case "ref_drop_min_base":
+		quality.RefDropMinBase = value
+	case "ref_explosion_min":
+		quality.RefExplosionMin = value
 	}
 }
