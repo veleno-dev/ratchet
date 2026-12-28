@@ -37,6 +37,7 @@ type GoResult struct {
 	FuncMetrics       []model.FuncMetric
 	CloneBlocks       []GoCloneBlock
 	FileImportWeights map[string]int
+	FileInboundRefs   map[string]int
 	PkgFileGraph      map[string]map[string][]string
 	PkgFileDecls      map[string]map[string]int
 }

@@ -106,9 +106,10 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	headRep := analyze.Analyze(headFiles, cfg)
 	wrep := analyze.EvaluateWindow(
 		analyze.Analyze(baseFiles, cfg),
-		analyze.Analyze(headFiles, cfg),
+		headRep,
 		analyze.WindowStats{
 			BaseSHA:           shortSHA(baseSHA),
 			HeadSHA:           shortSHA(headSHA),
@@ -121,6 +122,11 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 		},
 		cfg,
 	)
+	histViols, err := evaluateHistory(historyEvalOpts{dir: opts.Dir, ref: headSHA, headRep: headRep, cfg: cfg})
+	if err != nil {
+		return 2, err
+	}
+	wrep.Violations = append(wrep.Violations, histViols...)
 	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
 		return 2, err
 	}
@@ -217,6 +223,17 @@ func windowPR(out io.Writer, opts WindowOpts, cfg config.Config, spec windowSpec
 		Deleted:           gitStats.Deleted + prDeleted,
 		FileGrowthCommits: headGrowth,
 	}, cfg)
+	if err := attachWindowPRHistory(&baseWin, &headWin, windowPRHistoryOpts{
+		dir:        opts.Dir,
+		baseRef:    opts.Base,
+		baseRefSHA: baseRefSHA,
+		headRef:    opts.Head,
+		baseRefRep: baseRefRep,
+		headRep:    headRep,
+		cfg:        cfg,
+	}); err != nil {
+		return 2, err
+	}
 	wrep, _ := analyze.GateWindowPR(baseWin, headWin, prAdded, prDeleted)
 	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
 		return 2, err

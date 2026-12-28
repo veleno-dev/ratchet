@@ -271,6 +271,33 @@ func TestGateWindowPR_Scenarios(t *testing.T) {
 			wantPass: true, wantErrs: 0,
 			wantNote: "base window red, PR strictly improved breached target / net-negative prod LOC",
 		},
+		{
+			name: "red_ref_drop_worsened",
+			baseWin: analyze.WindowReport{
+				Added: 500, Deleted: 20, DelPct: 4,
+				Violations: []model.Violation{{Rule: "ref-drop", Target: "pkg.Store", Base: 10, Head: 1}},
+			},
+			headWin: analyze.WindowReport{
+				Added: 500, Deleted: 60, DelPct: 12,
+				Violations: []model.Violation{{Rule: "ref-drop", Target: "pkg.Store", Base: 10, Head: 0}},
+			},
+			prAdded: 0, prDeleted: 40,
+			wantPass: false, wantErrs: 1,
+		},
+		{
+			name: "red_ref_drop_improved",
+			baseWin: analyze.WindowReport{
+				Added: 500, Deleted: 20, DelPct: 4,
+				Violations: []model.Violation{{Rule: "ref-drop", Target: "pkg.Store", Base: 10, Head: 0}},
+			},
+			headWin: analyze.WindowReport{
+				Added: 520, Deleted: 20, DelPct: 3,
+				Violations: []model.Violation{{Rule: "ref-drop", Target: "pkg.Store", Base: 10, Head: 1}},
+			},
+			prAdded: 20, prDeleted: 0,
+			wantPass: true, wantErrs: 0,
+			wantNote: "base window red, PR strictly improved breached target / net-negative prod LOC",
+		},
 	}
 
 	for _, tc := range cases {

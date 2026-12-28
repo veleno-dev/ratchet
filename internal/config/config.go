@@ -68,34 +68,49 @@ type Waiver struct {
 }
 
 type Quality struct {
-	Mode               string `json:"mode"`
-	ForbiddenSuffix    string `json:"forbidden_suffix,omitempty"`
-	TestName           string `json:"test_name,omitempty"`
-	TelescopingWrapper string `json:"telescoping_wrapper,omitempty"`
-	FileHygiene        string `json:"file_hygiene,omitempty"`
-	CodeGolf           string `json:"code_golf,omitempty"`
-	FuncComplexity     string `json:"func_complexity,omitempty"`
-	FuncParams         string `json:"func_params,omitempty"`
-	FuncTail           string `json:"func_tail,omitempty"`
-	ASTClone           string `json:"ast_clone,omitempty"`
-	NearDuplicate      string `json:"near_duplicate,omitempty"`
-	PkgHub             string `json:"pkg_hub,omitempty"`
-	PkgIsland          string `json:"pkg_island,omitempty"`
-	FileImportWeight   string `json:"file_import_weight,omitempty"`
-	MaxTestChars       int    `json:"max_test_chars"`
-	MaxTestWords       int    `json:"max_test_words"`
-	MaxTestRunWords    int    `json:"max_test_run_words"`
-	MaxCognitive       int    `json:"max_cognitive"`
-	MaxParams          int    `json:"max_params"`
-	NewFuncLOC         int    `json:"new_func_loc"`
-	TailMinFuncs       int    `json:"tail_min_funcs"`
-	CloneMinTokens     int    `json:"clone_min_tokens"`
-	NearDupPct         int    `json:"near_dup_pct"`
-	NearDupMinLines    int    `json:"near_dup_min_lines"`
-	HubMinFanIn        int    `json:"hub_min_fan_in"`
-	HubMinFanOut       int    `json:"hub_min_fan_out"`
-	IslandMinFiles     int    `json:"island_min_files"`
-	MaxFileImportSyms  int    `json:"max_file_import_syms"`
+	Mode                   string `json:"mode"`
+	ForbiddenSuffix        string `json:"forbidden_suffix,omitempty"`
+	TestName               string `json:"test_name,omitempty"`
+	TelescopingWrapper     string `json:"telescoping_wrapper,omitempty"`
+	FileHygiene            string `json:"file_hygiene,omitempty"`
+	CodeGolf               string `json:"code_golf,omitempty"`
+	FuncComplexity         string `json:"func_complexity,omitempty"`
+	FuncParams             string `json:"func_params,omitempty"`
+	FuncTail               string `json:"func_tail,omitempty"`
+	ASTClone               string `json:"ast_clone,omitempty"`
+	NearDuplicate          string `json:"near_duplicate,omitempty"`
+	PkgHub                 string `json:"pkg_hub,omitempty"`
+	PkgIsland              string `json:"pkg_island,omitempty"`
+	FileImportWeight       string `json:"file_import_weight,omitempty"`
+	ChurnHotspot           string `json:"churn_hotspot,omitempty"`
+	TempSpike              string `json:"temp_spike,omitempty"`
+	TemporalCoupling       string `json:"temporal_coupling,omitempty"`
+	RefDrop                string `json:"ref_drop,omitempty"`
+	RefExplosion           string `json:"ref_explosion,omitempty"`
+	MaxTestChars           int    `json:"max_test_chars"`
+	MaxTestWords           int    `json:"max_test_words"`
+	MaxTestRunWords        int    `json:"max_test_run_words"`
+	MaxCognitive           int    `json:"max_cognitive"`
+	MaxParams              int    `json:"max_params"`
+	NewFuncLOC             int    `json:"new_func_loc"`
+	TailMinFuncs           int    `json:"tail_min_funcs"`
+	CloneMinTokens         int    `json:"clone_min_tokens"`
+	NearDupPct             int    `json:"near_dup_pct"`
+	NearDupMinLines        int    `json:"near_dup_min_lines"`
+	HubMinFanIn            int    `json:"hub_min_fan_in"`
+	HubMinFanOut           int    `json:"hub_min_fan_out"`
+	IslandMinFiles         int    `json:"island_min_files"`
+	MaxFileImportSyms      int    `json:"max_file_import_syms"`
+	HistoryCommits         int    `json:"history_commits"`
+	HotspotMinChurn        int    `json:"hotspot_min_churn"`
+	HotspotMinCognitive    int    `json:"hotspot_min_cognitive"`
+	TempSpikeRecent        int    `json:"temp_spike_recent"`
+	TempSpikeMinRecent     int    `json:"temp_spike_min_recent"`
+	CouplingMinCommits     int    `json:"coupling_min_commits"`
+	CouplingMinPct         int    `json:"coupling_min_pct"`
+	CouplingMaxCommitFiles int    `json:"coupling_max_commit_files"`
+	RefDropMinBase         int    `json:"ref_drop_min_base"`
+	RefExplosionMin        int    `json:"ref_explosion_min"`
 }
 
 type Config struct {
@@ -141,21 +156,31 @@ func Default() Config {
 			GodMethods:   6,
 		},
 		Quality: Quality{
-			Mode:              "",
-			MaxTestChars:      50,
-			MaxTestWords:      7,
-			MaxTestRunWords:   5,
-			MaxCognitive:      18,
-			MaxParams:         5,
-			NewFuncLOC:        90,
-			TailMinFuncs:      20,
-			CloneMinTokens:    45,
-			NearDupPct:        85,
-			NearDupMinLines:   25,
-			HubMinFanIn:       5,
-			HubMinFanOut:      5,
-			IslandMinFiles:    4,
-			MaxFileImportSyms: 40,
+			Mode:                   "",
+			MaxTestChars:           50,
+			MaxTestWords:           7,
+			MaxTestRunWords:        5,
+			MaxCognitive:           18,
+			MaxParams:              5,
+			NewFuncLOC:             90,
+			TailMinFuncs:           20,
+			CloneMinTokens:         45,
+			NearDupPct:             85,
+			NearDupMinLines:        25,
+			HubMinFanIn:            5,
+			HubMinFanOut:           5,
+			IslandMinFiles:         4,
+			MaxFileImportSyms:      40,
+			HistoryCommits:         50,
+			HotspotMinChurn:        8,
+			HotspotMinCognitive:    20,
+			TempSpikeRecent:        10,
+			TempSpikeMinRecent:     4,
+			CouplingMinCommits:     5,
+			CouplingMinPct:         60,
+			CouplingMaxCommitFiles: 30,
+			RefDropMinBase:         8,
+			RefExplosionMin:        12,
 		},
 	}
 }

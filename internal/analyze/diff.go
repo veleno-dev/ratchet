@@ -231,5 +231,6 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 	out = append(out, protectDiffViolations(base, head, cfg)...)
 	out = append(out, reblameASTClones(qualityDiffViolations(base, head, cfg), base, head, cfg)...)
 	out = append(out, couplingDiffViolations(base, head, cfg)...)
+	out = append(out, refDeltaDiffViolations(base, head, cfg)...)
 	return out
 }

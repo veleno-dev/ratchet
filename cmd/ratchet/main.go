@@ -17,7 +17,7 @@ import (
 	"github.com/veleno-dev/ratchet/internal/source"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -124,49 +124,19 @@ func cmdDiff(args []string) int {
 	format := fs.String("format", "text", "output format: text, json, agent, or github")
 	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
 	fs.Parse(args)
-	if *baseRef == "" {
-		return die(fmt.Errorf("diff: --base is required"))
-	}
-	dir := targetDir(fs)
-	cfg, err := config.Load(dir, *cfgPath)
-	if err != nil {
-		return die(err)
-	}
-	for _, p := range strings.Split(*freezeCSV, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			cfg.Freeze = append(cfg.Freeze, config.FreezeRule{Path: p})
-		}
-	}
-	baseFiles, err := source.LoadGitRef(dir, *baseRef, cfg.Exclude)
-	if err != nil {
-		return die(fmt.Errorf("load base: %w", err))
-	}
-	headFiles, err := loadFiles(dir, *headRef, cfg.Exclude)
-	if err != nil {
-		return die(fmt.Errorf("load head: %w", err))
-	}
-	baseRep := analyze.Analyze(baseFiles, cfg)
-	headRep := analyze.Analyze(headFiles, cfg)
-	viols := analyze.Diff(baseRep, headRep, cfg)
-	headLabel := *headRef
-	if headLabel == "" {
-		headLabel = "WORKTREE"
-	}
-	if err := render.Diff(os.Stdout, render.DiffInput{
+	code, err := run.Diff(os.Stdout, run.DiffOpts{
+		Dir:        targetDir(fs),
+		Base:       *baseRef,
+		Head:       *headRef,
+		FreezeCSV:  *freezeCSV,
+		Config:     *cfgPath,
 		Format:     *format,
-		BaseRef:    *baseRef,
-		HeadRef:    headLabel,
-		BaseReport: baseRep,
-		HeadReport: headRep,
-		Violations: viols,
 		FailOnWarn: *failOnWarn,
-	}); err != nil {
+	})
+	if err != nil {
 		return die(err)
 	}
-	if model.ShouldFail(viols, *failOnWarn) {
-		return 1
-	}
-	return 0
+	return code
 }
 
 func cmdWindow(args []string) int {

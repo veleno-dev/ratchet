@@ -228,6 +228,10 @@ func TestQualityYAML_DefaultsAndOverrides(t *testing.T) {
 	if def.CloneMinTokens != 45 || def.NearDupPct != 85 || def.NearDupMinLines != 25 || def.HubMinFanIn != 5 || def.HubMinFanOut != 5 || def.IslandMinFiles != 4 || def.MaxFileImportSyms != 40 {
 		t.Fatalf("unexpected slice 2 quality defaults: %+v", def)
 	}
+	if def.HistoryCommits != 50 || def.HotspotMinChurn != 8 || def.HotspotMinCognitive != 20 || def.TempSpikeRecent != 10 || def.TempSpikeMinRecent != 4 ||
+		def.CouplingMinCommits != 5 || def.CouplingMinPct != 60 || def.CouplingMaxCommitFiles != 30 || def.RefDropMinBase != 8 || def.RefExplosionMin != 12 {
+		t.Fatalf("unexpected slice 3 quality defaults: %+v", def)
+	}
 	defaultModes := []struct {
 		rule string
 		want string
@@ -245,6 +249,11 @@ func TestQualityYAML_DefaultsAndOverrides(t *testing.T) {
 		{"pkg-hub", "warn"},
 		{"pkg-island", "warn"},
 		{"file-import-weight", "warn"},
+		{"churn-hotspot", "warn"},
+		{"temp-spike", "warn"},
+		{"temporal-coupling", "warn"},
+		{"ref-drop", "warn"},
+		{"ref-explosion", "warn"},
 	}
 	for _, tc := range defaultModes {
 		if got := def.RuleMode(tc.rule); got != tc.want {
@@ -264,6 +273,11 @@ quality:
   pkg_hub: "warn"
   pkg_island: "off"
   file_import_weight: "warn"
+  churn_hotspot: "error"
+  temp_spike: "off"
+  temporal_coupling: "warn"
+  ref_drop: "error"
+  ref_explosion: "off"
   max_cognitive: 12
   new_func_loc: 60
   clone_min_tokens: 60
@@ -273,6 +287,16 @@ quality:
   hub_min_fan_out: 7
   island_min_files: 5
   max_file_import_syms: 50
+  history_commits: 80
+  hotspot_min_churn: 10
+  hotspot_min_cognitive: 24
+  temp_spike_recent: 12
+  temp_spike_min_recent: 5
+  coupling_min_commits: 6
+  coupling_min_pct: 70
+  coupling_max_commit_files: 25
+  ref_drop_min_base: 9
+  ref_explosion_min: 15
 `
 	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(yamlText), 0o644); err != nil {
 		t.Fatal(err)
@@ -298,6 +322,11 @@ quality:
 		{"pkg-hub", "warn"},
 		{"pkg-island", "off"},
 		{"file-import-weight", "warn"},
+		{"churn-hotspot", "error"},
+		{"temp-spike", "off"},
+		{"temporal-coupling", "warn"},
+		{"ref-drop", "error"},
+		{"ref-explosion", "off"},
 	}
 	for _, tc := range cases {
 		if got := cfg.Quality.RuleMode(tc.rule); got != tc.want {
@@ -310,6 +339,11 @@ quality:
 	if cfg.Quality.CloneMinTokens != 60 || cfg.Quality.NearDupPct != 90 || cfg.Quality.NearDupMinLines != 30 ||
 		cfg.Quality.HubMinFanIn != 6 || cfg.Quality.HubMinFanOut != 7 || cfg.Quality.IslandMinFiles != 5 || cfg.Quality.MaxFileImportSyms != 50 {
 		t.Fatalf("unexpected slice 2 quality thresholds: %+v", cfg.Quality)
+	}
+	if cfg.Quality.HistoryCommits != 80 || cfg.Quality.HotspotMinChurn != 10 || cfg.Quality.HotspotMinCognitive != 24 ||
+		cfg.Quality.TempSpikeRecent != 12 || cfg.Quality.TempSpikeMinRecent != 5 || cfg.Quality.CouplingMinCommits != 6 ||
+		cfg.Quality.CouplingMinPct != 70 || cfg.Quality.CouplingMaxCommitFiles != 25 || cfg.Quality.RefDropMinBase != 9 || cfg.Quality.RefExplosionMin != 15 {
+		t.Fatalf("unexpected slice 3 quality thresholds: %+v", cfg.Quality)
 	}
 }
 
@@ -327,6 +361,7 @@ func TestQualityYAML_GlobalOffDisablesAll(t *testing.T) {
 		"forbidden-suffix", "telescoping-wrapper", "file-hygiene", "code-golf",
 		"test-name", "func-complexity", "func-params", "func-tail",
 		"ast-clone", "near-duplicate", "pkg-hub", "pkg-island", "file-import-weight",
+		"churn-hotspot", "temp-spike", "temporal-coupling", "ref-drop", "ref-explosion",
 	}
 	for _, rule := range rules {
 		if got := cfg.Quality.RuleMode(rule); got != "off" {
@@ -348,6 +383,9 @@ func TestQualityYAML_InvalidModeRejected(t *testing.T) {
 		{"negative threshold", "version: 1\nquality:\n  max_params: -1\n", "quality.max_params"},
 		{"negative slice 2 threshold", "version: 1\nquality:\n  clone_min_tokens: -5\n", "quality.clone_min_tokens"},
 		{"near dup pct over 100", "version: 1\nquality:\n  near_dup_pct: 101\n", "quality.near_dup_pct"},
+		{"bad slice 3 rule mode", "version: 1\nquality:\n  churn_hotspot: \"fatal\"\n", "quality.churn_hotspot"},
+		{"negative slice 3 threshold", "version: 1\nquality:\n  history_commits: -1\n", "quality.history_commits"},
+		{"coupling min pct over 100", "version: 1\nquality:\n  coupling_min_pct: 101\n", "quality.coupling_min_pct"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

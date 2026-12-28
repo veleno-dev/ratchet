@@ -12,6 +12,9 @@ func extractGoCoupling(parsed []goParsedFile, res *GoResult) {
 	if res.FileImportWeights == nil {
 		res.FileImportWeights = map[string]int{}
 	}
+	if res.FileInboundRefs == nil {
+		res.FileInboundRefs = map[string]int{}
+	}
 	if res.PkgFileGraph == nil {
 		res.PkgFileGraph = map[string]map[string][]string{}
 	}
@@ -20,7 +23,7 @@ func extractGoCoupling(parsed []goParsedFile, res *GoResult) {
 	}
 
 	extractFileImportWeights(parsed, res.FileImportWeights)
-	extractPkgFileGraph(parsed, res.PkgFileGraph, res.PkgFileDecls)
+	extractPkgFileGraph(parsed, res.PkgFileGraph, res.PkgFileDecls, res.FileInboundRefs)
 }
 
 func extractFileImportWeights(parsed []goParsedFile, weights map[string]int) {
@@ -161,10 +164,16 @@ func recordBodyLocal(n ast.Node, recordIdent func(ast.Expr), recordFieldList fun
 	}
 }
 
+type pkgSymbolIndex struct {
+	graphFiles map[string]map[string]bool
+	declFiles  map[string]map[string]bool
+}
+
 func extractPkgFileGraph(
 	parsed []goParsedFile,
 	pkgGraph map[string]map[string][]string,
 	pkgDecls map[string]map[string]int,
+	inboundCounts map[string]int,
 ) {
 	filesByPkg := map[string][]goParsedFile{}
 	for _, pf := range parsed {
@@ -174,34 +183,57 @@ func extractPkgFileGraph(
 		filesByPkg[pf.pkgPath] = append(filesByPkg[pf.pkgPath], pf)
 	}
 
+	pkgSymbols := map[string]pkgSymbolIndex{}
+	pkgDeclFiles := map[string]map[string]map[string]bool{}
+	inbound := map[string]map[string]bool{}
 	for pkgPath, files := range filesByPkg {
-		symbolFiles := map[string]map[string]bool{}
+		syms := pkgSymbolIndex{
+			graphFiles: map[string]map[string]bool{},
+			declFiles:  map[string]map[string]bool{},
+		}
 		decls := map[string]int{}
-		adj := map[string]map[string]bool{}
-
 		for _, pf := range files {
 			decls[pf.relPath] = 0
+			inbound[pf.relPath] = map[string]bool{}
+			collectPkgDecls(pf, syms, decls)
+		}
+		pkgSymbols[pkgPath] = syms
+		pkgDeclFiles[pkgPath] = syms.declFiles
+		pkgDecls[pkgPath] = decls
+	}
+
+	for pkgPath, files := range filesByPkg {
+		adj := map[string]map[string]bool{}
+		for _, pf := range files {
 			adj[pf.relPath] = map[string]bool{}
-			collectPkgDecls(pf, symbolFiles, decls)
 		}
 		for _, pf := range files {
-			linkFileRefs(pf, symbolFiles, adj)
+			linkFileRefs(pf, pkgSymbols[pkgPath], adj, inbound)
+			recordCrossPkgRefs(pf, pkgDeclFiles, inbound)
 		}
-
-		pkgDecls[pkgPath] = decls
 		pkgGraph[pkgPath] = normalizePkgFileGraph(adj)
+	}
+
+	for file, referrers := range inbound {
+		inboundCounts[file] = len(referrers)
 	}
 }
 
-func collectPkgDecls(pf goParsedFile, symbolFiles map[string]map[string]bool, decls map[string]int) {
-	record := func(name string) {
+func collectPkgDecls(pf goParsedFile, syms pkgSymbolIndex, decls map[string]int) {
+	record := func(name string, isDecl bool) {
 		if name == "" || name == "_" || name == "init" {
 			return
 		}
-		if symbolFiles[name] == nil {
-			symbolFiles[name] = map[string]bool{}
+		if syms.graphFiles[name] == nil {
+			syms.graphFiles[name] = map[string]bool{}
 		}
-		symbolFiles[name][pf.relPath] = true
+		syms.graphFiles[name][pf.relPath] = true
+		if isDecl {
+			if syms.declFiles[name] == nil {
+				syms.declFiles[name] = map[string]bool{}
+			}
+			syms.declFiles[name][pf.relPath] = true
+		}
 		decls[pf.relPath]++
 	}
 
@@ -209,12 +241,12 @@ func collectPkgDecls(pf goParsedFile, symbolFiles map[string]map[string]bool, de
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			if d.Recv != nil && len(d.Recv.List) > 0 {
-				record(recvTypeName(d.Recv.List[0].Type))
+				record(recvTypeName(d.Recv.List[0].Type), false)
 			} else {
-				record(d.Name.Name)
+				record(d.Name.Name, true)
 			}
 		case *ast.GenDecl:
-			collectGenDeclSymbols(d, record)
+			collectGenDeclSymbols(d, func(name string) { record(name, true) })
 		}
 	}
 }
@@ -236,54 +268,127 @@ func collectGenDeclSymbols(gd *ast.GenDecl, record func(string)) {
 	}
 }
 
-func linkFileRefs(pf goParsedFile, symbolFiles map[string]map[string]bool, adj map[string]map[string]bool) {
-	linkSymbol := func(name string) {
-		targets, ok := symbolFiles[name]
-		if !ok {
-			return
+type pkgRefLinker struct {
+	relPath string
+	syms    pkgSymbolIndex
+	adj     map[string]map[string]bool
+	inbound map[string]map[string]bool
+}
+
+func (l pkgRefLinker) linkSymbol(name string) {
+	for other := range l.syms.graphFiles[name] {
+		if other == l.relPath {
+			continue
 		}
-		for other := range targets {
-			if other == pf.relPath {
-				continue
-			}
-			adj[pf.relPath][other] = true
-			adj[other][pf.relPath] = true
+		l.adj[l.relPath][other] = true
+		l.adj[other][l.relPath] = true
+	}
+	for other := range l.syms.declFiles[name] {
+		if other != l.relPath {
+			l.inbound[other][l.relPath] = true
 		}
 	}
+}
 
-	inspectDecl := func(decl ast.Decl, locals map[string]bool) {
-		var inspectNode func(ast.Node) bool
-		inspectNode = func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.SelectorExpr:
-				ast.Inspect(node.X, inspectNode)
-				return false
-			case *ast.KeyValueExpr:
-				if _, isIdent := node.Key.(*ast.Ident); !isIdent {
-					ast.Inspect(node.Key, inspectNode)
-				}
-				ast.Inspect(node.Value, inspectNode)
-				return false
-			case *ast.Ident:
-				if !locals[node.Name] {
-					linkSymbol(node.Name)
-				}
+func (l pkgRefLinker) inspectDecl(decl ast.Decl, locals map[string]bool) {
+	var inspectNode func(ast.Node) bool
+	inspectNode = func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.SelectorExpr:
+			ast.Inspect(node.X, inspectNode)
+			return false
+		case *ast.KeyValueExpr:
+			if _, isIdent := node.Key.(*ast.Ident); !isIdent {
+				ast.Inspect(node.Key, inspectNode)
 			}
-			return true
+			ast.Inspect(node.Value, inspectNode)
+			return false
+		case *ast.Ident:
+			if !locals[node.Name] {
+				l.linkSymbol(node.Name)
+			}
 		}
-		ast.Inspect(decl, inspectNode)
+		return true
 	}
+	ast.Inspect(decl, inspectNode)
+}
 
+func linkFileRefs(
+	pf goParsedFile,
+	syms pkgSymbolIndex,
+	adj map[string]map[string]bool,
+	inbound map[string]map[string]bool,
+) {
+	linker := pkgRefLinker{
+		relPath: pf.relPath,
+		syms:    syms,
+		adj:     adj,
+		inbound: inbound,
+	}
 	for _, decl := range pf.ast.Decls {
 		if fd, ok := decl.(*ast.FuncDecl); ok {
 			if fd.Recv != nil && len(fd.Recv.List) > 0 {
-				linkSymbol(recvTypeName(fd.Recv.List[0].Type))
+				linker.linkSymbol(recvTypeName(fd.Recv.List[0].Type))
 			}
-			inspectDecl(fd, collectFuncLocals(fd))
+			linker.inspectDecl(fd, collectFuncLocals(fd))
 			continue
 		}
-		inspectDecl(decl, nil)
+		linker.inspectDecl(decl, nil)
 	}
+}
+
+type crossPkgRefState struct {
+	relPath       string
+	aliasToImport map[string]string
+	pkgDecls      map[string]map[string]map[string]bool
+	inbound       map[string]map[string]bool
+}
+
+func recordCrossPkgRefs(
+	pf goParsedFile,
+	pkgDecls map[string]map[string]map[string]bool,
+	inbound map[string]map[string]bool,
+) {
+	aliasToImport := importAliasMap(pf.ast)
+	if len(aliasToImport) == 0 {
+		return
+	}
+	state := crossPkgRefState{
+		relPath:       pf.relPath,
+		aliasToImport: aliasToImport,
+		pkgDecls:      pkgDecls,
+		inbound:       inbound,
+	}
+	for _, decl := range pf.ast.Decls {
+		var locals map[string]bool
+		if fd, ok := decl.(*ast.FuncDecl); ok {
+			locals = collectFuncLocals(fd)
+		}
+		state.inspectDecl(decl, locals)
+	}
+}
+
+func (s crossPkgRefState) inspectDecl(decl ast.Decl, locals map[string]bool) {
+	ast.Inspect(decl, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok || !ast.IsExported(sel.Sel.Name) {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok || locals[id.Name] {
+			return true
+		}
+		targetPkg, ok := s.aliasToImport[id.Name]
+		if !ok {
+			return true
+		}
+		for targetFile := range s.pkgDecls[targetPkg][sel.Sel.Name] {
+			if targetFile != s.relPath {
+				s.inbound[targetFile][s.relPath] = true
+			}
+		}
+		return true
+	})
 }
 
 func normalizePkgFileGraph(adj map[string]map[string]bool) map[string][]string {
