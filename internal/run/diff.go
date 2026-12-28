@@ -164,6 +164,72 @@ func appendPRHistory(viols []model.Violation, opts prHistoryOpts) ([]model.Viola
 	return append(viols, histViols...), nil
 }
 
+func matchAnyAppendOnly(filePath string, rules []config.AppendOnlyRule) bool {
+	for _, rule := range rules {
+		if rule.Mode != "off" && analyze.MatchContractPath(rule.Path, filePath) {
+			return true
+		}
+	}
+	return false
+}
+
+func evaluateContractsAndDigest(opts DiffOpts, cfg config.Config) ([]model.Violation, error) {
+	changed, err := source.ChangedFilesAll(opts.Dir, opts.Base, opts.Head, cfg.Exclude)
+	if err != nil {
+		return nil, fmt.Errorf("changed contract files: %w", err)
+	}
+	appendFiles := map[string]analyze.AppendFilePair{}
+	for _, filePath := range changed {
+		if !matchAnyAppendOnly(filePath, cfg.AppendOnly) {
+			continue
+		}
+		baseBytes, inBase, err := source.ReadFileAtRef(opts.Dir, opts.Base, filePath)
+		if err != nil {
+			return nil, fmt.Errorf("read base %s: %w", filePath, err)
+		}
+		headBytes, inHead, err := source.ReadFileAtRef(opts.Dir, opts.Head, filePath)
+		if err != nil {
+			return nil, fmt.Errorf("read head %s: %w", filePath, err)
+		}
+		appendFiles[filePath] = analyze.AppendFilePair{
+			Base:          baseBytes,
+			Head:          headBytes,
+			ExistedInBase: inBase,
+			ExistsInHead:  inHead,
+		}
+	}
+	viols := analyze.EvaluateContracts(analyze.ContractDiffInput{
+		ChangedFiles: changed,
+		AppendFiles:  appendFiles,
+	}, cfg)
+	if agentsData, ok, err := source.ReadFileAtRef(opts.Dir, opts.Head, "AGENTS.md"); err != nil {
+		return nil, fmt.Errorf("read AGENTS.md: %w", err)
+	} else if ok {
+		if digestViol := CheckDigestBytes(agentsData, cfg, "AGENTS.md"); digestViol != nil && !cfg.IsWaived(digestViol.Rule, digestViol.Target) {
+			viols = append(viols, *digestViol)
+		}
+	}
+	return viols, nil
+}
+
+func applyBless(viols []model.Violation, dir, headRef string, cfg config.Config) ([]model.Violation, error) {
+	headSHA, parentSHA, rawTrailers, err := source.CommitContext(dir, headRef)
+	if err != nil {
+		return nil, fmt.Errorf("commit context: %w", err)
+	}
+	var trailerBless []config.BlessOverride
+	for _, raw := range rawTrailers {
+		if override, ok := config.ParseBlessTrailer(raw); ok {
+			trailerBless = append(trailerBless, override)
+		}
+	}
+	return analyze.ApplyBless(viols, cfg, analyze.BlessContext{
+		HeadSHA:      headSHA,
+		ParentSHA:    parentSHA,
+		TrailerBless: trailerBless,
+	}), nil
+}
+
 func Diff(out io.Writer, opts DiffOpts) (int, error) {
 	if opts.Base == "" {
 		return 2, fmt.Errorf("diff: --base is required")
@@ -195,6 +261,15 @@ func Diff(out io.Writer, opts DiffOpts) (int, error) {
 		headRep: headRep,
 		cfg:     cfg,
 	})
+	if err != nil {
+		return 2, err
+	}
+	contractViols, err := evaluateContractsAndDigest(opts, cfg)
+	if err != nil {
+		return 2, err
+	}
+	viols = append(viols, contractViols...)
+	viols, err = applyBless(viols, opts.Dir, opts.Head, cfg)
 	if err != nil {
 		return 2, err
 	}

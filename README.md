@@ -47,6 +47,11 @@ ratchet chart --out compare.html repo1.json repo2.json
 
 # Replay sliding-window checks over full history (--limit 0 = full history)
 ratchet replay --check window --since 14d --step 10 --limit 0 .
+
+# Print, write, or verify a compact contract digest block (e.g. in AGENTS.md)
+ratchet digest
+ratchet digest --write AGENTS.md
+ratchet digest --check AGENTS.md
 ```
 
 ## Rules
@@ -82,6 +87,11 @@ ratchet replay --check window --since 14d --step 10 --limit 0 .
 | `temporal-coupling` | All | Files co-changing frequently without a code/import edge (default `warn`) |
 | `ref-drop` | All | Existing type/file whose inbound prod refs drop sharply to <= 1 (default `warn`) |
 | `ref-explosion` | All | Brand-new type/file with high inbound prod fan-in (default `warn`) |
+| `must-be-in-sync` | All | Changing one path in a sync group without updating its peer(s) (default `warn`) |
+| `changed-with` | All | Changing `when` path without updating `expect` path (default `warn`) |
+| `append-only` | All | Modifying existing bytes or deleting an existing append-only file (default `error`) |
+| `contract-digest` | All | Stale marked contract block in `AGENTS.md` (opt-in, `warn`) |
+| `stale-bless` | All | `bless` entry whose commit does not match head or parent SHA (`warn`) |
 | `zero-targets` | All | Fail-closed when zero source files are scanned |
 
 ## Configuration (`ratchet.yaml`)
@@ -194,10 +204,32 @@ protect:
     max_loc: 400
     reason: "Lock core package size"
 
+must_be_in_sync:
+  - paths: ["api/openapi.yaml", "internal/api/**"]
+    mode: warn
+    reason: "Keep API spec and handlers aligned"
+
+changed_with:
+  - when: "internal/schema/**"
+    expect: "migrations/**"
+    mode: warn
+    reason: "Schema changes require a migration"
+
+append_only:
+  - path: "migrations/**"
+    mode: error
+    reason: "Migrations are immutable once merged"
+
+bless:
+  - rule: "must-be-in-sync"
+    target: "api/openapi.yaml, internal/api/**"
+    commit: "abcdef1"
+    reason: "Internal-only refactor"
+
 waivers:
   - rule: "file-loc"
     target: "internal/engine/loop.go"
     reason: "Tracked in split refactor"
 ```
 
-Every waiver requires a non-empty `reason`.
+Every waiver requires a non-empty `reason`. Commit-scoped overrides can also be placed in a commit message trailer: `Ratchet-Bless: <rule> <target> <reason>`.

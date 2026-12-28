@@ -17,7 +17,7 @@ import (
 	"github.com/veleno-dev/ratchet/internal/source"
 )
 
-const version = "0.8.0"
+const version = "0.9.0"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -35,6 +35,8 @@ func main() {
 		os.Exit(cmdReplay(os.Args[2:]))
 	case "chart":
 		os.Exit(cmdChart(os.Args[2:]))
+	case "digest":
+		os.Exit(cmdDigest(os.Args[2:]))
 	case "version", "-v", "--version":
 		fmt.Println("ratchet " + version)
 	case "-h", "--help", "help":
@@ -55,6 +57,7 @@ Usage:
   ratchet window [--ref <ref>] [--base <ref> [--head <ref>]] [--commits N] [--since D] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
   ratchet replay [--ref <ref>] [--step N] [--limit N] [--check window] [--commits N] [--since D] [--ma N] [--name <label>] [--config <path>] [--format text|json|html] [dir]
   ratchet chart  [--out <file>] <replay1.json> [replay2.json ...]
+  ratchet digest [--write <file>] [--check <file>] [--config <path>] [dir]
   ratchet version`)
 }
 
@@ -237,4 +240,22 @@ func cmdChart(args []string) int {
 		return die(err)
 	}
 	return 0
+}
+
+func cmdDigest(args []string) int {
+	fs := flag.NewFlagSet("digest", flag.ExitOnError)
+	writePath := fs.String("write", "", "write or update contract digest block in file")
+	checkPath := fs.String("check", "", "exit 1 if contract digest block in file is missing or stale")
+	cfgPath := fs.String("config", "", "path to ratchet.yaml")
+	fs.Parse(args)
+	code, err := run.Digest(os.Stdout, run.DigestOpts{
+		Dir:       targetDir(fs),
+		Config:    *cfgPath,
+		WritePath: *writePath,
+		CheckPath: *checkPath,
+	})
+	if err != nil {
+		return die(err)
+	}
+	return code
 }
