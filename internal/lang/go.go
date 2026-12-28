@@ -20,21 +20,25 @@ type GoImportEdge struct {
 }
 
 type GoResult struct {
-	FileCount    int
-	ProdLOC      int
-	TestLOC      int
-	CmdBins      map[string]int
-	DirLOC       map[string]int
-	FileLOC      map[string]int
-	ProdPkgs     map[string]string // pkgPath -> relDir
-	MainPkgs     map[string]bool
-	ImportsGraph map[string]map[string]bool
-	TestImports  map[string]bool
-	Types        map[string]*GoType
-	Delegates       map[string]map[string]bool // pkgPath.A -> set of B
-	ImportEdges     []GoImportEdge
-	QualityFindings []model.QualityFinding
-	FuncMetrics     []model.FuncMetric
+	FileCount         int
+	ProdLOC           int
+	TestLOC           int
+	CmdBins           map[string]int
+	DirLOC            map[string]int
+	FileLOC           map[string]int
+	ProdPkgs          map[string]string // pkgPath -> relDir
+	MainPkgs          map[string]bool
+	ImportsGraph      map[string]map[string]bool
+	TestImports       map[string]bool
+	Types             map[string]*GoType
+	Delegates         map[string]map[string]bool // pkgPath.A -> set of B
+	ImportEdges       []GoImportEdge
+	QualityFindings   []model.QualityFinding
+	FuncMetrics       []model.FuncMetric
+	CloneBlocks       []GoCloneBlock
+	FileImportWeights map[string]int
+	PkgFileGraph      map[string]map[string][]string
+	PkgFileDecls      map[string]map[string]int
 }
 
 type goParsedFile struct {
@@ -404,5 +408,7 @@ func ExtractGo(files []model.SourceFile) GoResult {
 	}
 
 	extractGoQuality(parsed, &res)
+	extractGoClones(parsed, &res)
+	extractGoCoupling(parsed, &res)
 	return res
 }

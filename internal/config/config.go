@@ -77,6 +77,11 @@ type Quality struct {
 	FuncComplexity     string `json:"func_complexity,omitempty"`
 	FuncParams         string `json:"func_params,omitempty"`
 	FuncTail           string `json:"func_tail,omitempty"`
+	ASTClone           string `json:"ast_clone,omitempty"`
+	NearDuplicate      string `json:"near_duplicate,omitempty"`
+	PkgHub             string `json:"pkg_hub,omitempty"`
+	PkgIsland          string `json:"pkg_island,omitempty"`
+	FileImportWeight   string `json:"file_import_weight,omitempty"`
 	MaxTestChars       int    `json:"max_test_chars"`
 	MaxTestWords       int    `json:"max_test_words"`
 	MaxTestRunWords    int    `json:"max_test_run_words"`
@@ -84,79 +89,13 @@ type Quality struct {
 	MaxParams          int    `json:"max_params"`
 	NewFuncLOC         int    `json:"new_func_loc"`
 	TailMinFuncs       int    `json:"tail_min_funcs"`
-}
-
-func (q Quality) RuleMode(rule string) string {
-	var override string
-	switch rule {
-	case "forbidden-suffix":
-		override = q.ForbiddenSuffix
-	case "test-name":
-		override = q.TestName
-	case "telescoping-wrapper":
-		override = q.TelescopingWrapper
-	case "file-hygiene":
-		override = q.FileHygiene
-	case "code-golf":
-		override = q.CodeGolf
-	case "func-complexity":
-		override = q.FuncComplexity
-	case "func-params":
-		override = q.FuncParams
-	case "func-tail":
-		override = q.FuncTail
-	}
-	if override != "" {
-		return override
-	}
-	if q.Mode != "" {
-		return q.Mode
-	}
-	return "warn"
-}
-
-func validQualityMode(mode string) bool {
-	return mode == "" || mode == "off" || mode == "warn" || mode == "error"
-}
-
-func (q Quality) Validate() error {
-	modes := []struct {
-		name  string
-		value string
-	}{
-		{"quality.mode", q.Mode},
-		{"quality.forbidden_suffix", q.ForbiddenSuffix},
-		{"quality.test_name", q.TestName},
-		{"quality.telescoping_wrapper", q.TelescopingWrapper},
-		{"quality.file_hygiene", q.FileHygiene},
-		{"quality.code_golf", q.CodeGolf},
-		{"quality.func_complexity", q.FuncComplexity},
-		{"quality.func_params", q.FuncParams},
-		{"quality.func_tail", q.FuncTail},
-	}
-	for _, field := range modes {
-		if !validQualityMode(field.value) {
-			return fmt.Errorf("%s: invalid mode %q (expected off, warn, or error)", field.name, field.value)
-		}
-	}
-	thresholds := []struct {
-		name  string
-		value int
-	}{
-		{"quality.max_test_chars", q.MaxTestChars},
-		{"quality.max_test_words", q.MaxTestWords},
-		{"quality.max_test_run_words", q.MaxTestRunWords},
-		{"quality.max_cognitive", q.MaxCognitive},
-		{"quality.max_params", q.MaxParams},
-		{"quality.new_func_loc", q.NewFuncLOC},
-		{"quality.tail_min_funcs", q.TailMinFuncs},
-	}
-	for _, field := range thresholds {
-		if field.value < 0 {
-			return fmt.Errorf("%s: must be non-negative, got %d", field.name, field.value)
-		}
-	}
-	return nil
+	CloneMinTokens     int    `json:"clone_min_tokens"`
+	NearDupPct         int    `json:"near_dup_pct"`
+	NearDupMinLines    int    `json:"near_dup_min_lines"`
+	HubMinFanIn        int    `json:"hub_min_fan_in"`
+	HubMinFanOut       int    `json:"hub_min_fan_out"`
+	IslandMinFiles     int    `json:"island_min_files"`
+	MaxFileImportSyms  int    `json:"max_file_import_syms"`
 }
 
 type Config struct {
@@ -202,14 +141,21 @@ func Default() Config {
 			GodMethods:   6,
 		},
 		Quality: Quality{
-			Mode:            "warn",
-			MaxTestChars:    50,
-			MaxTestWords:    7,
-			MaxTestRunWords: 5,
-			MaxCognitive:    18,
-			MaxParams:       5,
-			NewFuncLOC:      90,
-			TailMinFuncs:    20,
+			Mode:              "",
+			MaxTestChars:      50,
+			MaxTestWords:      7,
+			MaxTestRunWords:   5,
+			MaxCognitive:      18,
+			MaxParams:         5,
+			NewFuncLOC:        90,
+			TailMinFuncs:      20,
+			CloneMinTokens:    45,
+			NearDupPct:        85,
+			NearDupMinLines:   25,
+			HubMinFanIn:       5,
+			HubMinFanOut:      5,
+			IslandMinFiles:    4,
+			MaxFileImportSyms: 40,
 		},
 	}
 }

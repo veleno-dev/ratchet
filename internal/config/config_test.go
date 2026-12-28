@@ -222,8 +222,34 @@ protect:
 
 func TestQualityYAML_DefaultsAndOverrides(t *testing.T) {
 	def := Default().Quality
-	if def.Mode != "warn" || def.MaxTestChars != 50 || def.MaxTestWords != 7 || def.MaxTestRunWords != 5 || def.MaxCognitive != 18 || def.MaxParams != 5 || def.NewFuncLOC != 90 || def.TailMinFuncs != 20 {
+	if def.Mode != "" || def.MaxTestChars != 50 || def.MaxTestWords != 7 || def.MaxTestRunWords != 5 || def.MaxCognitive != 18 || def.MaxParams != 5 || def.NewFuncLOC != 90 || def.TailMinFuncs != 20 {
 		t.Fatalf("unexpected quality defaults: %+v", def)
+	}
+	if def.CloneMinTokens != 45 || def.NearDupPct != 85 || def.NearDupMinLines != 25 || def.HubMinFanIn != 5 || def.HubMinFanOut != 5 || def.IslandMinFiles != 4 || def.MaxFileImportSyms != 40 {
+		t.Fatalf("unexpected slice 2 quality defaults: %+v", def)
+	}
+	defaultModes := []struct {
+		rule string
+		want string
+	}{
+		{"forbidden-suffix", "error"},
+		{"telescoping-wrapper", "error"},
+		{"file-hygiene", "error"},
+		{"code-golf", "error"},
+		{"test-name", "warn"},
+		{"func-complexity", "warn"},
+		{"func-params", "warn"},
+		{"func-tail", "warn"},
+		{"ast-clone", "warn"},
+		{"near-duplicate", "warn"},
+		{"pkg-hub", "warn"},
+		{"pkg-island", "warn"},
+		{"file-import-weight", "warn"},
+	}
+	for _, tc := range defaultModes {
+		if got := def.RuleMode(tc.rule); got != tc.want {
+			t.Errorf("default RuleMode(%q) = %q, want %q", tc.rule, got, tc.want)
+		}
 	}
 
 	dir := t.TempDir()
@@ -233,8 +259,20 @@ quality:
   mode: "error"
   test_name: "warn"
   func_tail: "off"
+  ast_clone: "warn"
+  near_duplicate: "off"
+  pkg_hub: "warn"
+  pkg_island: "off"
+  file_import_weight: "warn"
   max_cognitive: 12
   new_func_loc: 60
+  clone_min_tokens: 60
+  near_dup_pct: 90
+  near_dup_min_lines: 30
+  hub_min_fan_in: 6
+  hub_min_fan_out: 7
+  island_min_files: 5
+  max_file_import_syms: 50
 `
 	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(yamlText), 0o644); err != nil {
 		t.Fatal(err)
@@ -255,6 +293,11 @@ quality:
 		{"func-complexity", "error"},
 		{"func-params", "error"},
 		{"func-tail", "off"},
+		{"ast-clone", "warn"},
+		{"near-duplicate", "off"},
+		{"pkg-hub", "warn"},
+		{"pkg-island", "off"},
+		{"file-import-weight", "warn"},
 	}
 	for _, tc := range cases {
 		if got := cfg.Quality.RuleMode(tc.rule); got != tc.want {
@@ -263,6 +306,32 @@ quality:
 	}
 	if cfg.Quality.MaxCognitive != 12 || cfg.Quality.NewFuncLOC != 60 || cfg.Quality.MaxParams != 5 {
 		t.Fatalf("unexpected quality thresholds: %+v", cfg.Quality)
+	}
+	if cfg.Quality.CloneMinTokens != 60 || cfg.Quality.NearDupPct != 90 || cfg.Quality.NearDupMinLines != 30 ||
+		cfg.Quality.HubMinFanIn != 6 || cfg.Quality.HubMinFanOut != 7 || cfg.Quality.IslandMinFiles != 5 || cfg.Quality.MaxFileImportSyms != 50 {
+		t.Fatalf("unexpected slice 2 quality thresholds: %+v", cfg.Quality)
+	}
+}
+
+func TestQualityYAML_GlobalOffDisablesAll(t *testing.T) {
+	dir := t.TempDir()
+	yamlText := "version: 1\nquality:\n  mode: \"off\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(yamlText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir, "")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	rules := []string{
+		"forbidden-suffix", "telescoping-wrapper", "file-hygiene", "code-golf",
+		"test-name", "func-complexity", "func-params", "func-tail",
+		"ast-clone", "near-duplicate", "pkg-hub", "pkg-island", "file-import-weight",
+	}
+	for _, rule := range rules {
+		if got := cfg.Quality.RuleMode(rule); got != "off" {
+			t.Errorf("RuleMode(%q) = %q, want off", rule, got)
+		}
 	}
 }
 
@@ -275,7 +344,10 @@ func TestQualityYAML_InvalidModeRejected(t *testing.T) {
 	}{
 		{"bad global mode", "version: 1\nquality:\n  mode: \"strict\"\n", "quality.mode"},
 		{"bad rule mode", "version: 1\nquality:\n  func_params: \"fatal\"\n", "quality.func_params"},
+		{"bad slice 2 rule mode", "version: 1\nquality:\n  ast_clone: \"fatal\"\n", "quality.ast_clone"},
 		{"negative threshold", "version: 1\nquality:\n  max_params: -1\n", "quality.max_params"},
+		{"negative slice 2 threshold", "version: 1\nquality:\n  clone_min_tokens: -5\n", "quality.clone_min_tokens"},
+		{"near dup pct over 100", "version: 1\nquality:\n  near_dup_pct: 101\n", "quality.near_dup_pct"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

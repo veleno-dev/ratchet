@@ -94,6 +94,7 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 		checkImport(edge.FromFile, edge.ImportPath, edge.TargetDir)
 	}
 	applyGoQuality(&rep, goRes)
+	applyGoCoupling(&rep, goRes, files, cfg)
 
 	// Go reachability from main packages
 	reachable := map[string]bool{}
