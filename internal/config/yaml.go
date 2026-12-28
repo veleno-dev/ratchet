@@ -49,8 +49,8 @@ func parseYAML(data []byte, cfg *Config) error {
 	sc := bufio.NewScanner(strings.NewReader(string(data)))
 	section := ""
 	lineNo := 0
-	var inAllowFiles bool
-	var protectItemIndent int
+	var inSubList bool
+	var itemIndent int
 	for sc.Scan() {
 		lineNo++
 		raw := strings.TrimRight(stripComment(sc.Text()), " \t\r")
@@ -64,8 +64,8 @@ func parseYAML(data []byte, cfg *Config) error {
 		trimmed := strings.TrimSpace(raw)
 
 		if indent == 0 {
-			inAllowFiles = false
-			protectItemIndent = 0
+			inSubList = false
+			itemIndent = 0
 			k, v, ok := splitKV(trimmed)
 			if !ok {
 				return fmt.Errorf("line %d: expected key: value", lineNo)
@@ -78,7 +78,7 @@ func parseYAML(data []byte, cfg *Config) error {
 					return fmt.Errorf("line %d: invalid version %q", lineNo, v)
 				}
 				cfg.Version = n
-			case "exclude", "caps", "slack", "window", "quality", "freeze", "forbid_imports", "protect", "waivers":
+			case "exclude", "caps", "slack", "window", "quality", "freeze", "forbid_imports", "protect", "must_be_in_sync", "changed_with", "append_only", "bless", "waivers":
 				if v != "" && v != "[]" && v != "{}" {
 					return fmt.Errorf("line %d: unexpected inline value for %s", lineNo, k)
 				}
@@ -88,6 +88,14 @@ func parseYAML(data []byte, cfg *Config) error {
 			continue
 		}
 
+		line := yamlLine{
+			section:    section,
+			trimmed:    trimmed,
+			indent:     indent,
+			lineNo:     lineNo,
+			inSubList:  &inSubList,
+			itemIndent: &itemIndent,
+		}
 		switch section {
 		case "exclude":
 			if !strings.HasPrefix(trimmed, "- ") {
@@ -125,19 +133,23 @@ func parseYAML(data []byte, cfg *Config) error {
 				return err
 			}
 		case "freeze":
-			if err := parseFreezeLine(&cfg.Freeze, trimmed, lineNo); err != nil {
+			if err := parseScalarOrObjectListLine(&cfg.Freeze, line, func(s string) FreezeRule { return FreezeRule{Path: s} }, setFreezeField); err != nil {
 				return err
 			}
 		case "forbid_imports":
-			if err := parseImportLine(&cfg.ForbidImports, trimmed, lineNo); err != nil {
+			if err := parseObjectListLine(&cfg.ForbidImports, line, setImportField); err != nil {
 				return err
 			}
 		case "protect":
-			if err := parseProtectLine(&cfg.Protect, trimmed, indent, &inAllowFiles, &protectItemIndent, lineNo); err != nil {
+			if err := parseNestedListLine(&cfg.Protect, line, func(p *ProtectRule, s string) { p.AllowFiles = append(p.AllowFiles, s) }, setProtectField); err != nil {
+				return err
+			}
+		case "must_be_in_sync", "changed_with", "append_only", "bless":
+			if err := parseContractLine(cfg, line); err != nil {
 				return err
 			}
 		case "waivers":
-			if err := parseWaiverLine(&cfg.Waivers, trimmed, lineNo); err != nil {
+			if err := parseObjectListLine(&cfg.Waivers, line, setWaiverField); err != nil {
 				return err
 			}
 		default:
@@ -147,70 +159,94 @@ func parseYAML(data []byte, cfg *Config) error {
 	return sc.Err()
 }
 
-func parseFreezeLine(list *[]FreezeRule, trimmed string, lineNo int) error {
-	if strings.HasPrefix(trimmed, "- ") {
-		item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+type yamlLine struct {
+	section    string
+	trimmed    string
+	indent     int
+	lineNo     int
+	inSubList  *bool
+	itemIndent *int
+}
+
+func requireKV(s, section string, lineNo int) (string, string, error) {
+	k, v, ok := splitKV(s)
+	if !ok {
+		return "", "", fmt.Errorf("line %d: expected key: value in %s", lineNo, section)
+	}
+	return k, v, nil
+}
+
+func parseScalarOrObjectListLine[T any](list *[]T, line yamlLine, fromScalar func(string) T, setField func(*T, string, string, int) error) error {
+	if strings.HasPrefix(line.trimmed, "- ") {
+		item := strings.TrimSpace(strings.TrimPrefix(line.trimmed, "- "))
 		if k, v, ok := splitKV(item); ok {
-			*list = append(*list, FreezeRule{})
-			return setFreezeField(&(*list)[len(*list)-1], k, unquote(v), lineNo)
+			*list = append(*list, *new(T))
+			return setField(&(*list)[len(*list)-1], k, unquote(v), line.lineNo)
 		}
-		*list = append(*list, FreezeRule{Path: unquote(item)})
+		*list = append(*list, fromScalar(unquote(item)))
 		return nil
 	}
 	if len(*list) == 0 {
-		return fmt.Errorf("line %d: field before list item in freeze", lineNo)
+		return fmt.Errorf("line %d: field before list item in %s", line.lineNo, line.section)
 	}
-	k, v, ok := splitKV(trimmed)
-	if !ok {
-		return fmt.Errorf("line %d: expected key: value in freeze", lineNo)
+	k, v, err := requireKV(line.trimmed, line.section, line.lineNo)
+	if err != nil {
+		return err
 	}
-	return setFreezeField(&(*list)[len(*list)-1], k, unquote(v), lineNo)
+	return setField(&(*list)[len(*list)-1], k, unquote(v), line.lineNo)
 }
 
-func parseImportLine(list *[]ImportRule, trimmed string, lineNo int) error {
-	if strings.HasPrefix(trimmed, "- ") {
-		*list = append(*list, ImportRule{})
-		item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+func parseObjectListLine[T any](list *[]T, line yamlLine, setField func(*T, string, string, int) error) error {
+	if strings.HasPrefix(line.trimmed, "- ") {
+		*list = append(*list, *new(T))
+		item := strings.TrimSpace(strings.TrimPrefix(line.trimmed, "- "))
 		if item == "" {
 			return nil
 		}
-		k, v, ok := splitKV(item)
-		if !ok {
-			return fmt.Errorf("line %d: expected key: value in forbid_imports", lineNo)
+		k, v, err := requireKV(item, line.section, line.lineNo)
+		if err != nil {
+			return err
 		}
-		return setImportField(&(*list)[len(*list)-1], k, unquote(v), lineNo)
+		return setField(&(*list)[len(*list)-1], k, unquote(v), line.lineNo)
 	}
 	if len(*list) == 0 {
-		return fmt.Errorf("line %d: field before list item in forbid_imports", lineNo)
+		return fmt.Errorf("line %d: field before list item in %s", line.lineNo, line.section)
 	}
-	k, v, ok := splitKV(trimmed)
-	if !ok {
-		return fmt.Errorf("line %d: expected key: value in forbid_imports", lineNo)
+	k, v, err := requireKV(line.trimmed, line.section, line.lineNo)
+	if err != nil {
+		return err
 	}
-	return setImportField(&(*list)[len(*list)-1], k, unquote(v), lineNo)
+	return setField(&(*list)[len(*list)-1], k, unquote(v), line.lineNo)
 }
 
-func parseWaiverLine(list *[]Waiver, trimmed string, lineNo int) error {
-	if strings.HasPrefix(trimmed, "- ") {
-		*list = append(*list, Waiver{})
-		item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+func parseNestedListLine[T any](list *[]T, line yamlLine, appendSub func(*T, string), setField func(*T, string, string, *bool, int) error) error {
+	if strings.HasPrefix(line.trimmed, "- ") {
+		if *line.inSubList && line.indent > *line.itemIndent && len(*list) > 0 {
+			appendSub(&(*list)[len(*list)-1], unquote(strings.TrimPrefix(line.trimmed, "- ")))
+			return nil
+		}
+		*line.inSubList = false
+		*line.itemIndent = line.indent
+		*list = append(*list, *new(T))
+		item := strings.TrimSpace(strings.TrimPrefix(line.trimmed, "- "))
 		if item == "" {
 			return nil
 		}
-		k, v, ok := splitKV(item)
-		if !ok {
-			return fmt.Errorf("line %d: expected key: value in waivers", lineNo)
+		k, v, err := requireKV(item, line.section, line.lineNo)
+		if err != nil {
+			return err
 		}
-		return setWaiverField(&(*list)[len(*list)-1], k, unquote(v), lineNo)
+		return setField(&(*list)[len(*list)-1], k, v, line.inSubList, line.lineNo)
 	}
+	*line.inSubList = false
 	if len(*list) == 0 {
-		return fmt.Errorf("line %d: field before list item in waivers", lineNo)
+		return fmt.Errorf("line %d: field before list item in %s", line.lineNo, line.section)
 	}
-	k, v, ok := splitKV(trimmed)
-	if !ok {
-		return fmt.Errorf("line %d: expected key: value in waivers", lineNo)
+	k, v, err := requireKV(line.trimmed, line.section, line.lineNo)
+	if err != nil {
+		return err
 	}
-	return setWaiverField(&(*list)[len(*list)-1], k, unquote(v), lineNo)
+	return setField(&(*list)[len(*list)-1], k, v, line.inSubList, line.lineNo)
 }
 
 func setCap(c *Caps, k string, n int) error {
@@ -315,38 +351,6 @@ func setWaiverField(w *Waiver, k, v string, lineNo int) error {
 		return fmt.Errorf("line %d: unknown waivers field %q", lineNo, k)
 	}
 	return nil
-}
-
-func parseProtectLine(list *[]ProtectRule, trimmed string, indent int, inAllowFiles *bool, itemIndent *int, lineNo int) error {
-	if strings.HasPrefix(trimmed, "- ") {
-		if *inAllowFiles && indent > *itemIndent && len(*list) > 0 {
-			item := unquote(strings.TrimPrefix(trimmed, "- "))
-			cur := &(*list)[len(*list)-1]
-			cur.AllowFiles = append(cur.AllowFiles, item)
-			return nil
-		}
-		*inAllowFiles = false
-		*itemIndent = indent
-		*list = append(*list, ProtectRule{})
-		item := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
-		if item == "" {
-			return nil
-		}
-		k, v, ok := splitKV(item)
-		if !ok {
-			return fmt.Errorf("line %d: expected key: value in protect", lineNo)
-		}
-		return setProtectField(&(*list)[len(*list)-1], k, v, inAllowFiles, lineNo)
-	}
-	*inAllowFiles = false
-	if len(*list) == 0 {
-		return fmt.Errorf("line %d: field before list item in protect", lineNo)
-	}
-	k, v, ok := splitKV(trimmed)
-	if !ok {
-		return fmt.Errorf("line %d: expected key: value in protect", lineNo)
-	}
-	return setProtectField(&(*list)[len(*list)-1], k, v, inAllowFiles, lineNo)
 }
 
 func setProtectField(p *ProtectRule, k, rawVal string, inAllowFiles *bool, lineNo int) error {

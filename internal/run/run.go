@@ -177,16 +177,13 @@ func windowPR(out io.Writer, opts WindowOpts, cfg config.Config, spec windowSpec
 			return 2, err
 		}
 	}
-	var headFiles []model.SourceFile
-	headLabel := "WORKTREE"
-	if opts.Head != "" {
-		headFiles, err = source.LoadGitRef(opts.Dir, opts.Head, cfg.Exclude)
-		headLabel = opts.Head
-	} else {
-		headFiles, err = source.LoadDir(opts.Dir, cfg.Exclude)
-	}
+	headFiles, err := loadSourceFiles(opts.Dir, opts.Head, cfg.Exclude)
 	if err != nil {
 		return 2, err
+	}
+	headLabel := opts.Head
+	if headLabel == "" {
+		headLabel = "WORKTREE"
 	}
 	gitStats := source.WindowGitStats{FileGrowthCommits: map[string]int{}}
 	if !singleCommitBase {
@@ -235,6 +232,10 @@ func windowPR(out io.Writer, opts WindowOpts, cfg config.Config, spec windowSpec
 		return 2, err
 	}
 	wrep, _ := analyze.GateWindowPR(baseWin, headWin, prAdded, prDeleted)
+	wrep.Violations, err = applyBless(wrep.Violations, opts.Dir, opts.Head, cfg)
+	if err != nil {
+		return 2, err
+	}
 	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
 		return 2, err
 	}

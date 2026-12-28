@@ -61,6 +61,32 @@ type ProtectRule struct {
 	Reason     string   `json:"reason,omitempty"`
 }
 
+type SyncGroupRule struct {
+	Paths  []string `json:"paths"`
+	Mode   string   `json:"mode,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+}
+
+type ChangedWithRule struct {
+	When   string `json:"when"`
+	Expect string `json:"expect"`
+	Mode   string `json:"mode,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type AppendOnlyRule struct {
+	Path   string `json:"path"`
+	Mode   string `json:"mode,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type BlessOverride struct {
+	Rule   string `json:"rule"`
+	Target string `json:"target"`
+	Commit string `json:"commit"`
+	Reason string `json:"reason"`
+}
+
 type Waiver struct {
 	Rule   string `json:"rule"`
 	Target string `json:"target"`
@@ -114,16 +140,20 @@ type Quality struct {
 }
 
 type Config struct {
-	Version       int           `json:"version"`
-	Exclude       []string      `json:"exclude"`
-	Caps          Caps          `json:"caps"`
-	Slack         Slack         `json:"slack"`
-	Window        Window        `json:"window"`
-	Quality       Quality       `json:"quality"`
-	Freeze        []FreezeRule  `json:"freeze"`
-	ForbidImports []ImportRule  `json:"forbid_imports"`
-	Protect       []ProtectRule `json:"protect"`
-	Waivers       []Waiver      `json:"waivers"`
+	Version       int               `json:"version"`
+	Exclude       []string          `json:"exclude"`
+	Caps          Caps              `json:"caps"`
+	Slack         Slack             `json:"slack"`
+	Window        Window            `json:"window"`
+	Quality       Quality           `json:"quality"`
+	Freeze        []FreezeRule      `json:"freeze"`
+	ForbidImports []ImportRule      `json:"forbid_imports"`
+	Protect       []ProtectRule     `json:"protect"`
+	MustBeInSync  []SyncGroupRule   `json:"must_be_in_sync"`
+	ChangedWith   []ChangedWithRule `json:"changed_with"`
+	AppendOnly    []AppendOnlyRule  `json:"append_only"`
+	Bless         []BlessOverride   `json:"bless"`
+	Waivers       []Waiver          `json:"waivers"`
 }
 
 func Default() Config {
@@ -302,6 +332,9 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("protect[%d]: allow_files[%d] must not be empty", i, j)
 			}
 		}
+	}
+	if err := c.validateContracts(); err != nil {
+		return err
 	}
 	for i, w := range c.Waivers {
 		if strings.TrimSpace(w.Rule) == "" || strings.TrimSpace(w.Target) == "" {
