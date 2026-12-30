@@ -29,13 +29,12 @@ type GoResult struct {
 	ProdPkgs          map[string]string // pkgPath -> relDir
 	MainPkgs          map[string]bool
 	ImportsGraph      map[string]map[string]bool
-	TestImports       map[string]bool
 	Types             map[string]*GoType
 	Delegates         map[string]map[string]bool // pkgPath.A -> set of B
 	ImportEdges       []GoImportEdge
 	QualityFindings   []model.QualityFinding
 	FuncMetrics       []model.FuncMetric
-	CloneBlocks       []GoCloneBlock
+	cloneBlocks       []cloneBlock
 	FileImportWeights map[string]int
 	FileInboundRefs   map[string]int
 	PkgFileGraph      map[string]map[string][]string
@@ -148,7 +147,6 @@ func ExtractGo(files []model.SourceFile) GoResult {
 		ProdPkgs:     map[string]string{},
 		MainPkgs:     map[string]bool{},
 		ImportsGraph: map[string]map[string]bool{},
-		TestImports:  map[string]bool{},
 		Types:        map[string]*GoType{},
 		Delegates:    map[string]map[string]bool{},
 	}
@@ -191,9 +189,6 @@ func ExtractGo(files []model.SourceFile) GoResult {
 		for _, imp := range af.Imports {
 			v := strings.Trim(imp.Path.Value, `"`)
 			imps = append(imps, v)
-			if isTest {
-				res.TestImports[v] = true
-			}
 		}
 		parsed = append(parsed, goParsedFile{
 			relPath: sf.Path,
@@ -210,6 +205,7 @@ func ExtractGo(files []model.SourceFile) GoResult {
 			res.TestLOC += lines
 			continue
 		}
+		res.QualityFindings = append(res.QualityFindings, ScanSuppressMarkers(sf.Path, model.LangGo, sf.Data)...)
 		res.ProdLOC += lines
 		res.DirLOC[relDir] += lines
 		res.FileLOC[sf.Path] = lines

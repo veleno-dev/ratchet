@@ -9,19 +9,12 @@ import (
 	"unicode"
 
 	"github.com/veleno-dev/ratchet/internal/config"
-	"github.com/veleno-dev/ratchet/internal/lang"
 	"github.com/veleno-dev/ratchet/internal/model"
+	"github.com/veleno-dev/ratchet/internal/rules"
 )
 
-var junkDrawerFiles = map[string]bool{
-	"util.go":    true,
-	"utils.go":   true,
-	"helper.go":  true,
-	"helpers.go": true,
-	"common.go":  true,
-	"misc.go":    true,
-	"ops.go":     true,
-	"types.go":   true,
+var hygieneExts = map[string]bool{
+	".go": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".py": true,
 }
 
 var buildTagSuffixes = []string{
@@ -66,27 +59,6 @@ var compoundFileTokens = map[string]bool{
 	"clean": true, "setup": true,
 }
 
-func applyGoQuality(rep *model.Report, goRes lang.GoResult) {
-	rep.QualityFindings = append(rep.QualityFindings, goRes.QualityFindings...)
-	rep.FuncMetrics = append(rep.FuncMetrics, goRes.FuncMetrics...)
-	rep.QualityFindings = append(rep.QualityFindings, fileHygieneFindings(rep.FileLOC)...)
-	rep.FuncTail = computeFuncTail(rep.FuncMetrics)
-
-	sort.Slice(rep.QualityFindings, func(i, j int) bool {
-		a, b := rep.QualityFindings[i], rep.QualityFindings[j]
-		if a.Rule != b.Rule {
-			return a.Rule < b.Rule
-		}
-		if a.File != b.File {
-			return a.File < b.File
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		return a.Key < b.Key
-	})
-}
-
 func computeFuncTail(metrics []model.FuncMetric) model.FuncTailStats {
 	var locs []int
 	for _, fm := range metrics {
@@ -121,14 +93,17 @@ func nearestRank(sorted []int, percentile float64) int {
 }
 
 func fileHygieneFindings(fileLOC map[string]int) []model.QualityFinding {
+	catalog := rules.Load()
 	var out []model.QualityFinding
 	byDir := map[string][]string{}
 	for filePath := range fileLOC {
-		if !strings.HasSuffix(filePath, ".go") {
+		base := path.Base(filePath)
+		ext := strings.ToLower(path.Ext(base))
+		if !hygieneExts[ext] {
 			continue
 		}
-		base := path.Base(filePath)
-		if junkDrawerFiles[base] {
+		stem := strings.TrimSuffix(base, path.Ext(base))
+		if catalog.IsJunkStem(stem) {
 			out = append(out, model.QualityFinding{
 				Rule:    "file-hygiene",
 				Key:     filePath,
@@ -155,7 +130,12 @@ func dirMixedStyleFindings(dir string, paths []string) []model.QualityFinding {
 	hasSnake := false
 	var concatenated []string
 	for _, filePath := range paths {
-		stem := stripBuildTagSuffix(strings.TrimSuffix(path.Base(filePath), ".go"))
+		base := path.Base(filePath)
+		ext := path.Ext(base)
+		stem := strings.TrimSuffix(base, ext)
+		if strings.ToLower(ext) == ".go" {
+			stem = stripBuildTagSuffix(stem)
+		}
 		if strings.Contains(stem, "_") {
 			hasSnake = true
 		} else if isConcatenatedMultiWord(stem) {
@@ -398,22 +378,21 @@ func diffSingleProdFunc(prev model.FuncMetric, existed bool, fm model.FuncMetric
 		if existed {
 			msg = fmt.Sprintf("%s cognitive complexity grew %d -> %d (max %d)", fm.Name, prev.Cognitive, fm.Cognitive, q.MaxCognitive)
 		}
-		emit.add("func-complexity", fm.Key, fm.File, fm.Line, msg,
-			fmt.Sprintf("Flatten nesting or extract cohesive helpers from %s.", fm.Name), prev.Cognitive, fm.Cognitive)
+		emit.add("func-complexity", fm.Key, fm.File, fm.Line, msg, fmt.Sprintf("Flatten nesting or extract cohesive helpers from %s.", fm.Name), prev.Cognitive, fm.Cognitive)
 	}
 	if q.MaxParams > 0 && fm.Params > q.MaxParams && (!existed || fm.Params > prev.Params) {
 		msg := fmt.Sprintf("new func %s has %d parameters (max %d)", fm.Name, fm.Params, q.MaxParams)
 		if existed {
 			msg = fmt.Sprintf("%s parameters grew %d -> %d (max %d)", fm.Name, prev.Params, fm.Params, q.MaxParams)
 		}
-		emit.add("func-params", fm.Key, fm.File, fm.Line, msg,
-			fmt.Sprintf("Group related parameters of %s into an options or request struct.", fm.Name), prev.Params, fm.Params)
+		emit.add("func-params", fm.Key, fm.File, fm.Line, msg, fmt.Sprintf("Group related parameters of %s into an options or request struct.", fm.Name), prev.Params, fm.Params)
 	}
-	if !existed && q.NewFuncLOC > 0 && fm.LOC > q.NewFuncLOC {
-		emit.add("func-tail", fm.Key, fm.File, fm.Line,
-			fmt.Sprintf("new func %s is %d LOC (max %d)", fm.Name, fm.LOC, q.NewFuncLOC),
-			fmt.Sprintf("Decompose %s into smaller focused functions <= %d LOC.", fm.Name, q.NewFuncLOC),
-			0, fm.LOC)
+	if q.NewFuncLOC > 0 && fm.LOC > q.NewFuncLOC {
+		if !existed {
+			emit.add("func-tail", fm.Key, fm.File, fm.Line, fmt.Sprintf("new func %s is %d LOC (max %d)", fm.Name, fm.LOC, q.NewFuncLOC), fmt.Sprintf("Decompose %s into smaller focused functions <= %d LOC.", fm.Name, q.NewFuncLOC), 0, fm.LOC)
+		} else if fm.LOC-prev.LOC > q.FuncLOCSlack {
+			emit.add("func-tail", fm.Key, fm.File, fm.Line, fmt.Sprintf("func %s grew %d -> %d LOC (+%d, max %d)", fm.Name, prev.LOC, fm.LOC, fm.LOC-prev.LOC, q.NewFuncLOC), fmt.Sprintf("Decompose new logic out of %s so oversized functions do not grow.", fm.Name), prev.LOC, fm.LOC)
+		}
 	}
 }
 

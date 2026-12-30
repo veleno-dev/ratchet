@@ -102,7 +102,7 @@ type hotspotCheck struct {
 }
 
 func emitHotspot(check hotspotCheck, emit *qualityEmitter) {
-	if strings.HasSuffix(check.filePath, ".go") {
+	if check.cognitive > 0 {
 		if check.minCognitive > 0 && check.cognitive >= check.minCognitive {
 			emit.add("churn-hotspot", check.filePath, check.filePath, 0,
 				fmt.Sprintf("%s touched in %d commits with max cognitive complexity %d", check.filePath, check.touches, check.cognitive),

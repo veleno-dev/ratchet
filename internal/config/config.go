@@ -10,16 +10,28 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/veleno-dev/ratchet/internal/rules"
 )
 
 type Caps struct {
-	CmdLOC      int `json:"cmd_loc"`
-	CmdMethods  int `json:"cmd_methods"`
-	GodMethods  int `json:"god_methods"`
-	GodFiles    int `json:"god_files"`
-	FileLOC     int `json:"file_loc"`
-	TestOnlyLOC int `json:"test_only_loc"`
-	ParallelLOC int `json:"parallel_loc"`
+	CmdLOC       int            `json:"cmd_loc"`
+	CmdMethods   int            `json:"cmd_methods"`
+	GodMethods   int            `json:"god_methods"`
+	GodFiles     int            `json:"god_files"`
+	FileLOC      int            `json:"file_loc"`
+	FileLOCByExt map[string]int `json:"file_loc_by_ext,omitempty"`
+	TestOnlyLOC  int            `json:"test_only_loc"`
+	ParallelLOC  int            `json:"parallel_loc"`
+}
+
+func (c Caps) FileLOCFor(filePath string) int {
+	if ext := strings.ToLower(path.Ext(filePath)); ext != "" && c.FileLOCByExt != nil {
+		if capVal := c.FileLOCByExt[ext]; capVal > 0 {
+			return capVal
+		}
+	}
+	return c.FileLOC
 }
 
 type Slack struct {
@@ -94,49 +106,48 @@ type Waiver struct {
 }
 
 type Quality struct {
-	Mode                   string `json:"mode"`
-	ForbiddenSuffix        string `json:"forbidden_suffix,omitempty"`
-	TestName               string `json:"test_name,omitempty"`
-	TelescopingWrapper     string `json:"telescoping_wrapper,omitempty"`
-	FileHygiene            string `json:"file_hygiene,omitempty"`
-	CodeGolf               string `json:"code_golf,omitempty"`
-	FuncComplexity         string `json:"func_complexity,omitempty"`
-	FuncParams             string `json:"func_params,omitempty"`
-	FuncTail               string `json:"func_tail,omitempty"`
-	ASTClone               string `json:"ast_clone,omitempty"`
-	NearDuplicate          string `json:"near_duplicate,omitempty"`
-	PkgHub                 string `json:"pkg_hub,omitempty"`
-	PkgIsland              string `json:"pkg_island,omitempty"`
-	FileImportWeight       string `json:"file_import_weight,omitempty"`
-	ChurnHotspot           string `json:"churn_hotspot,omitempty"`
-	TempSpike              string `json:"temp_spike,omitempty"`
-	TemporalCoupling       string `json:"temporal_coupling,omitempty"`
-	RefDrop                string `json:"ref_drop,omitempty"`
-	RefExplosion           string `json:"ref_explosion,omitempty"`
-	MaxTestChars           int    `json:"max_test_chars"`
-	MaxTestWords           int    `json:"max_test_words"`
-	MaxTestRunWords        int    `json:"max_test_run_words"`
-	MaxCognitive           int    `json:"max_cognitive"`
-	MaxParams              int    `json:"max_params"`
-	NewFuncLOC             int    `json:"new_func_loc"`
-	TailMinFuncs           int    `json:"tail_min_funcs"`
-	CloneMinTokens         int    `json:"clone_min_tokens"`
-	NearDupPct             int    `json:"near_dup_pct"`
-	NearDupMinLines        int    `json:"near_dup_min_lines"`
-	HubMinFanIn            int    `json:"hub_min_fan_in"`
-	HubMinFanOut           int    `json:"hub_min_fan_out"`
-	IslandMinFiles         int    `json:"island_min_files"`
-	MaxFileImportSyms      int    `json:"max_file_import_syms"`
-	HistoryCommits         int    `json:"history_commits"`
-	HotspotMinChurn        int    `json:"hotspot_min_churn"`
-	HotspotMinCognitive    int    `json:"hotspot_min_cognitive"`
-	TempSpikeRecent        int    `json:"temp_spike_recent"`
-	TempSpikeMinRecent     int    `json:"temp_spike_min_recent"`
-	CouplingMinCommits     int    `json:"coupling_min_commits"`
-	CouplingMinPct         int    `json:"coupling_min_pct"`
-	CouplingMaxCommitFiles int    `json:"coupling_max_commit_files"`
-	RefDropMinBase         int    `json:"ref_drop_min_base"`
-	RefExplosionMin        int    `json:"ref_explosion_min"`
+	Mode                   string            `json:"mode"`
+	RuleModes              map[string]string `json:"rule_modes,omitempty"`
+	MaxTestChars           int               `json:"max_test_chars"`
+	MaxTestWords           int               `json:"max_test_words"`
+	MaxTestRunWords        int               `json:"max_test_run_words"`
+	MaxCognitive           int               `json:"max_cognitive"`
+	MaxParams              int               `json:"max_params"`
+	NewFuncLOC             int               `json:"new_func_loc"`
+	FuncLOCSlack           int               `json:"func_loc_slack"`
+	TailMinFuncs           int               `json:"tail_min_funcs"`
+	CloneMinTokens         int               `json:"clone_min_tokens"`
+	NearDupPct             int               `json:"near_dup_pct"`
+	NearDupMinLines        int               `json:"near_dup_min_lines"`
+	HubMinFanIn            int               `json:"hub_min_fan_in"`
+	HubMinFanOut           int               `json:"hub_min_fan_out"`
+	IslandMinFiles         int               `json:"island_min_files"`
+	MaxFileImportSyms      int               `json:"max_file_import_syms"`
+	HistoryCommits         int               `json:"history_commits"`
+	HotspotMinChurn        int               `json:"hotspot_min_churn"`
+	HotspotMinCognitive    int               `json:"hotspot_min_cognitive"`
+	TempSpikeRecent        int               `json:"temp_spike_recent"`
+	TempSpikeMinRecent     int               `json:"temp_spike_min_recent"`
+	CouplingMinCommits     int               `json:"coupling_min_commits"`
+	CouplingMinPct         int               `json:"coupling_min_pct"`
+	CouplingMaxCommitFiles int               `json:"coupling_max_commit_files"`
+	RefDropMinBase         int               `json:"ref_drop_min_base"`
+	RefExplosionMin        int               `json:"ref_explosion_min"`
+	MaxComponentLOC        int               `json:"max_component_loc"`
+	MaxComponentsPerFile   int               `json:"max_components_per_file"`
+	MaxMixedLogicLOC       int               `json:"max_mixed_logic_loc"`
+	MaxCallbackDepth       int               `json:"max_callback_depth"`
+	MaxStateHooks          int               `json:"max_state_hooks"`
+	MaxEffectHooks         int               `json:"max_effect_hooks"`
+	MaxTSExports           int               `json:"max_ts_exports"`
+	MaxPyTopLevel          int               `json:"max_py_top_level"`
+}
+
+func (q *Quality) SetRuleMode(rule, mode string) {
+	if q.RuleModes == nil {
+		q.RuleModes = map[string]string{}
+	}
+	q.RuleModes[rules.NormalizeID(rule)] = mode
 }
 
 type Config struct {
@@ -160,13 +171,14 @@ func Default() Config {
 	return Config{
 		Version: 1,
 		Caps: Caps{
-			CmdLOC:      1000,
-			CmdMethods:  15,
-			GodMethods:  30,
-			GodFiles:    4,
-			FileLOC:     800,
-			TestOnlyLOC: 150,
-			ParallelLOC: 150,
+			CmdLOC:       1000,
+			CmdMethods:   15,
+			GodMethods:   30,
+			GodFiles:     4,
+			FileLOC:      800,
+			FileLOCByExt: map[string]int{".tsx": 250, ".jsx": 250},
+			TestOnlyLOC:  150,
+			ParallelLOC:  150,
 		},
 		Slack: Slack{
 			FileLOC:    50,
@@ -193,6 +205,7 @@ func Default() Config {
 			MaxCognitive:           18,
 			MaxParams:              5,
 			NewFuncLOC:             90,
+			FuncLOCSlack:           10,
 			TailMinFuncs:           20,
 			CloneMinTokens:         45,
 			NearDupPct:             85,
@@ -211,6 +224,14 @@ func Default() Config {
 			CouplingMaxCommitFiles: 30,
 			RefDropMinBase:         8,
 			RefExplosionMin:        12,
+			MaxComponentLOC:        100,
+			MaxComponentsPerFile:   1,
+			MaxMixedLogicLOC:       25,
+			MaxCallbackDepth:       3,
+			MaxStateHooks:          6,
+			MaxEffectHooks:         3,
+			MaxTSExports:           15,
+			MaxPyTopLevel:          25,
 		},
 	}
 }
@@ -303,6 +324,19 @@ func (c *Config) Validate() error {
 	if err := c.Quality.Validate(); err != nil {
 		return err
 	}
+	if err := c.validateBasicRules(); err != nil {
+		return err
+	}
+	if err := c.validateProtect(); err != nil {
+		return err
+	}
+	if err := c.validateContracts(); err != nil {
+		return err
+	}
+	return c.validateWaivers()
+}
+
+func (c *Config) validateBasicRules() error {
 	for i, f := range c.Freeze {
 		if strings.TrimSpace(f.Path) == "" {
 			return fmt.Errorf("freeze[%d]: path is required", i)
@@ -313,35 +347,47 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("forbid_imports[%d]: from and to are required", i)
 		}
 	}
-	for i, p := range c.Protect {
-		trimmedPath := strings.TrimSpace(p.Path)
-		if trimmedPath == "" {
-			return fmt.Errorf("protect[%d]: path is required", i)
-		}
-		if strings.Trim(trimmedPath, "/") == "" {
-			return fmt.Errorf("protect[%d]: path must not be slash-only", i)
-		}
-		if p.MaxFiles < 0 || p.MaxLOC < 0 {
-			return fmt.Errorf("protect[%d]: max_files and max_loc must be non-negative", i)
-		}
-		if len(p.AllowFiles) == 0 && p.MaxFiles == 0 && p.MaxLOC == 0 {
-			return fmt.Errorf("protect[%d]: at least one of allow_files, max_files, or max_loc is required", i)
-		}
-		for j, pat := range p.AllowFiles {
-			if strings.TrimSpace(pat) == "" {
-				return fmt.Errorf("protect[%d]: allow_files[%d] must not be empty", i, j)
-			}
-		}
-	}
-	if err := c.validateContracts(); err != nil {
-		return err
-	}
+	return nil
+}
+
+func (c *Config) validateWaivers() error {
 	for i, w := range c.Waivers {
 		if strings.TrimSpace(w.Rule) == "" || strings.TrimSpace(w.Target) == "" {
 			return fmt.Errorf("waivers[%d]: rule and target are required", i)
 		}
 		if strings.TrimSpace(w.Reason) == "" {
 			return fmt.Errorf("waivers[%d]: reason is required", i)
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateProtect() error {
+	for i, p := range c.Protect {
+		if err := validateProtectRule(i, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateProtectRule(i int, p ProtectRule) error {
+	trimmedPath := strings.TrimSpace(p.Path)
+	if trimmedPath == "" {
+		return fmt.Errorf("protect[%d]: path is required", i)
+	}
+	if strings.Trim(trimmedPath, "/") == "" {
+		return fmt.Errorf("protect[%d]: path must not be slash-only", i)
+	}
+	if p.MaxFiles < 0 || p.MaxLOC < 0 {
+		return fmt.Errorf("protect[%d]: max_files and max_loc must be non-negative", i)
+	}
+	if len(p.AllowFiles) == 0 && p.MaxFiles == 0 && p.MaxLOC == 0 {
+		return fmt.Errorf("protect[%d]: at least one of allow_files, max_files, or max_loc is required", i)
+	}
+	for j, pat := range p.AllowFiles {
+		if strings.TrimSpace(pat) == "" {
+			return fmt.Errorf("protect[%d]: allow_files[%d] must not be empty", i, j)
 		}
 	}
 	return nil

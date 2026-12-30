@@ -30,7 +30,6 @@ func isTestHelperFile(p string) bool {
 }
 
 func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
-	caps := cfg.Caps
 	rep := model.Report{
 		ProdLOCByLang: map[model.Lang]int{},
 		CmdBins:       map[string]int{},
@@ -69,8 +68,102 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 		}
 	}
 
-	// 1. Go extraction
-	goRes := lang.ExtractGo(files)
+	state := &mergeState{rep: &rep, cfg: cfg, allDirs: allDirs, checkImport: checkImport}
+	var allResults []lang.Result
+	for _, analyzer := range lang.Analyzers() {
+		res := analyzer.Analyze(files, cfg)
+		allResults = append(allResults, res)
+		rep.FuncMetrics = append(rep.FuncMetrics, res.Funcs...)
+		rep.QualityFindings = append(rep.QualityFindings, res.QualityFindings...)
+		if res.Go != nil {
+			state.mergeGo(*res.Go)
+		} else if len(res.Files) > 0 {
+			state.mergeScript(res.Files, res.Lang)
+		}
+	}
+
+	if clones := lang.DetectClones(allResults, cfg.Quality.CloneMinTokens); len(clones) > 0 {
+		rep.QualityFindings = append(rep.QualityFindings, clones...)
+	}
+	rep.QualityFindings = append(rep.QualityFindings, fileHygieneFindings(rep.FileLOC)...)
+	sortQualityFindings(rep.QualityFindings)
+	rep.FuncTail = computeFuncTail(rep.FuncMetrics)
+	rep.NearDuplicates = detectNearDuplicates(files, cfg)
+
+	sortReport(&rep, allDirs)
+	return rep
+}
+
+type parallelCandidate struct {
+	name     string
+	file     string
+	loc      int
+	prodRefs int
+	methods  map[string]bool
+	relates  func(other string) bool
+}
+
+func detectParallels(dir string, l model.Lang, list []parallelCandidate, parallelLOC int) []model.ParallelPair {
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].name != list[j].name {
+			return list[i].name < list[j].name
+		}
+		return list[i].file < list[j].file
+	})
+	var out []model.ParallelPair
+	for i := 0; i < len(list); i++ {
+		a := list[i]
+		if len(a.methods) < 5 || a.loc < parallelLOC {
+			continue
+		}
+		for j := i + 1; j < len(list); j++ {
+			if pair, ok := matchParallelPair(dir, l, a, list[j], parallelLOC); ok {
+				out = append(out, pair)
+			}
+		}
+	}
+	return out
+}
+
+func matchParallelPair(dir string, l model.Lang, a, b parallelCandidate, parallelLOC int) (model.ParallelPair, bool) {
+	if a.name == b.name || len(b.methods) < 5 || b.loc < parallelLOC {
+		return model.ParallelPair{}, false
+	}
+	if a.relates(b.name) || b.relates(a.name) {
+		return model.ParallelPair{}, false
+	}
+	shared := sharedMethodCount(a.methods, b.methods)
+	minLen := minInt(len(a.methods), len(b.methods))
+	minShared := 12
+	if a.prodRefs == 0 || b.prodRefs == 0 {
+		minShared = 5
+	}
+	if shared < minShared || float64(shared)/float64(minLen) < 0.60 {
+		return model.ParallelPair{}, false
+	}
+	return model.ParallelPair{
+		Key:      dir + ":" + a.name + "<->" + b.name,
+		Dir:      dir,
+		Lang:     l,
+		A:        a.name,
+		B:        b.name,
+		Shared:   shared,
+		ALOC:     a.loc,
+		BLOC:     b.loc,
+		AProdRef: a.prodRefs,
+		BProdRef: b.prodRefs,
+	}, true
+}
+
+type mergeState struct {
+	rep         *model.Report
+	cfg         config.Config
+	allDirs     map[string]bool
+	checkImport func(string, string, string)
+}
+
+func (s *mergeState) mergeGo(goRes lang.GoResult) {
+	rep := s.rep
 	rep.FileCount += goRes.FileCount
 	rep.ProdLOC += goRes.ProdLOC
 	rep.TestLOC += goRes.TestLOC
@@ -82,22 +175,71 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 	}
 	for dir, loc := range goRes.DirLOC {
 		rep.DirLOC[dir] += loc
-		allDirs[dir] = true
+		s.allDirs[dir] = true
 	}
 	for f, loc := range goRes.FileLOC {
 		rep.FileLOC[f] = loc
-		if caps.FileLOC > 0 && loc > caps.FileLOC {
+		if capLOC := s.cfg.Caps.FileLOCFor(f); capLOC > 0 && loc > capLOC {
 			rep.BigFiles = append(rep.BigFiles, model.FileSize{Path: f, Lang: model.LangGo, LOC: loc})
 		}
 	}
 	for _, edge := range goRes.ImportEdges {
-		checkImport(edge.FromFile, edge.ImportPath, edge.TargetDir)
+		s.checkImport(edge.FromFile, edge.ImportPath, edge.TargetDir)
 	}
-	applyGoQuality(&rep, goRes)
-	applyGoCoupling(&rep, goRes, files, cfg)
-	recordGoRefFacts(&rep, goRes)
+	applyGoCoupling(rep, goRes, s.cfg)
+	recordGoRefFacts(rep, goRes)
+	collectGoReachability(rep, goRes)
+	s.classifyGoTypes(goRes)
+}
 
-	// Go reachability from main packages
+func (s *mergeState) classifyGoTypes(goRes lang.GoResult) {
+	rep := s.rep
+	caps := s.cfg.Caps
+	byPkg := map[string][]parallelCandidate{}
+	for _, ts := range goRes.Types {
+		if !ts.IsConcrete {
+			continue
+		}
+		pkg := ts.Pkg
+		name := ts.Name
+		byPkg[pkg] = append(byPkg[pkg], parallelCandidate{
+			name:     name,
+			file:     ts.DefFile,
+			loc:      ts.LOC,
+			prodRefs: ts.ProdRefs,
+			methods:  ts.Methods,
+			relates:  func(other string) bool { return goRes.Delegates[pkg+"."+name][other] },
+		})
+		summary := model.TypeSummary{
+			Key: pkg + "." + name, Pkg: pkg, Dir: ts.Dir, File: ts.DefFile,
+			Name: name, Lang: model.LangGo, IsMain: ts.IsMain,
+			Methods: len(ts.Methods), Files: len(ts.Files), LOC: ts.LOC,
+			ProdRefs: ts.ProdRefs, TestRefs: ts.TestRefs,
+		}
+		if isGoGodType(ts, caps) {
+			rep.GodTypes = append(rep.GodTypes, summary)
+		}
+		if isGoTestOnlyType(ts, caps) {
+			rep.TestOnlyTypes = append(rep.TestOnlyTypes, summary)
+		}
+	}
+	for pkg, list := range byPkg {
+		rep.Parallels = append(rep.Parallels, detectParallels(goRes.ProdPkgs[pkg], model.LangGo, list, caps.ParallelLOC)...)
+	}
+}
+
+func isGoGodType(ts *lang.GoType, caps config.Caps) bool {
+	return (ts.IsMain && len(ts.Methods) >= caps.CmdMethods) ||
+		(len(ts.Methods) >= caps.GodMethods && len(ts.Files) >= caps.GodFiles) ||
+		len(ts.Methods) >= caps.GodMethods*2
+}
+
+func isGoTestOnlyType(ts *lang.GoType, caps config.Caps) bool {
+	return !ts.IsMain && !isTestHelperDir(ts.Dir) && ts.ProdRefs == 0 && ts.TestRefs > 0 &&
+		len(ts.Methods) >= 3 && ts.LOC >= caps.TestOnlyLOC
+}
+
+func collectGoReachability(rep *model.Report, goRes lang.GoResult) {
 	reachable := map[string]bool{}
 	var queue []string
 	for mp := range goRes.MainPkgs {
@@ -122,236 +264,132 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 			}
 		}
 	}
+}
 
-	// Go god types, test-only types, parallel impls
-	goByPkg := map[string][]*lang.GoType{}
-	for _, ts := range goRes.Types {
-		if !ts.IsConcrete {
+type scriptSymbolRefs struct {
+	prodFiles map[string]map[string]bool
+	testRefs  map[string]int
+}
+
+func (s *mergeState) mergeScript(facts []model.FileFact, l model.Lang) {
+	refs := s.accumulateScriptFacts(facts, l)
+	recordScriptFileRefs(s.rep, facts)
+	s.classifyScriptTypes(facts, l, refs)
+}
+
+func (s *mergeState) accumulateScriptFacts(facts []model.FileFact, l model.Lang) scriptSymbolRefs {
+	rep := s.rep
+	refs := scriptSymbolRefs{
+		prodFiles: map[string]map[string]bool{},
+		testRefs:  map[string]int{},
+	}
+	for _, ff := range facts {
+		rep.FileCount++
+		if ff.IsTest {
+			rep.TestLOC += ff.LOC
+			for sym, cnt := range ff.IdentRefs {
+				refs.testRefs[sym] += cnt
+			}
 			continue
 		}
-		goByPkg[ts.Pkg] = append(goByPkg[ts.Pkg], ts)
-		summary := model.TypeSummary{
-			Key:      ts.Pkg + "." + ts.Name,
-			Pkg:      ts.Pkg,
-			Dir:      ts.Dir,
-			File:     ts.DefFile,
-			Name:     ts.Name,
-			Lang:     model.LangGo,
-			IsMain:   ts.IsMain,
-			Methods:  len(ts.Methods),
-			Files:    len(ts.Files),
-			LOC:      ts.LOC,
-			ProdRefs: ts.ProdRefs,
-			TestRefs: ts.TestRefs,
+		rep.ProdLOC += ff.LOC
+		rep.ProdLOCByLang[l] += ff.LOC
+		rep.DirLOC[ff.Dir] += ff.LOC
+		rep.FileLOC[ff.Path] = ff.LOC
+		s.allDirs[ff.Dir] = true
+		if capLOC := s.cfg.Caps.FileLOCFor(ff.Path); capLOC > 0 && ff.LOC > capLOC {
+			rep.BigFiles = append(rep.BigFiles, model.FileSize{Path: ff.Path, Lang: l, LOC: ff.LOC})
 		}
-		if (ts.IsMain && len(ts.Methods) >= caps.CmdMethods) ||
-			(len(ts.Methods) >= caps.GodMethods && len(ts.Files) >= caps.GodFiles) ||
-			len(ts.Methods) >= caps.GodMethods*2 {
-			rep.GodTypes = append(rep.GodTypes, summary)
+		for _, imp := range ff.Imports {
+			s.checkImport(ff.Path, imp, "")
 		}
-		if !ts.IsMain && !isTestHelperDir(ts.Dir) && ts.ProdRefs == 0 && ts.TestRefs > 0 &&
-			len(ts.Methods) >= 3 && ts.LOC >= caps.TestOnlyLOC {
-			rep.TestOnlyTypes = append(rep.TestOnlyTypes, summary)
-		}
+		recordScriptProdFiles(refs.prodFiles, ff)
 	}
-	for pkg, list := range goByPkg {
-		sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
-		for i := 0; i < len(list); i++ {
-			a := list[i]
-			if len(a.Methods) < 5 || a.LOC < caps.ParallelLOC {
-				continue
+	return refs
+}
+
+func recordScriptProdFiles(prodFiles map[string]map[string]bool, ff model.FileFact) {
+	for sym := range ff.IdentRefs {
+		if prodFiles[sym] == nil {
+			prodFiles[sym] = map[string]bool{}
+		}
+		prodFiles[sym][ff.Path] = true
+	}
+}
+
+func (s *mergeState) classifyScriptTypes(facts []model.FileFact, l model.Lang, refs scriptSymbolRefs) {
+	rep := s.rep
+	caps := s.cfg.Caps
+	byDir := map[string][]parallelCandidate{}
+	for _, ff := range facts {
+		if ff.IsTest {
+			continue
+		}
+		for _, tf := range ff.Types {
+			cand, summary := buildScriptTypeSummary(ff, tf, l, refs)
+			byDir[tf.Dir] = append(byDir[tf.Dir], cand)
+			recordScriptTypeRef(rep, summary)
+			if len(cand.methods) >= caps.GodMethods {
+				rep.GodTypes = append(rep.GodTypes, summary)
 			}
-			for j := i + 1; j < len(list); j++ {
-				b := list[j]
-				if len(b.Methods) < 5 || b.LOC < caps.ParallelLOC {
-					continue
-				}
-				if goRes.Delegates[pkg+"."+a.Name][b.Name] || goRes.Delegates[pkg+"."+b.Name][a.Name] {
-					continue
-				}
-				shared := sharedMethodCount(a.Methods, b.Methods)
-				minLen := minInt(len(a.Methods), len(b.Methods))
-				minShared := 12
-				if a.ProdRefs == 0 || b.ProdRefs == 0 {
-					minShared = 5
-				}
-				if shared >= minShared && float64(shared)/float64(minLen) >= 0.60 {
-					dir := goRes.ProdPkgs[pkg]
-					rep.Parallels = append(rep.Parallels, model.ParallelPair{
-						Key:      dir + ":" + a.Name + "<->" + b.Name,
-						Dir:      dir,
-						Lang:     model.LangGo,
-						A:        a.Name,
-						B:        b.Name,
-						Shared:   shared,
-						ALOC:     a.LOC,
-						BLOC:     b.LOC,
-						AProdRef: a.ProdRefs,
-						BProdRef: b.ProdRefs,
-					})
-				}
+			if isScriptTestOnlyType(tf, summary, caps) {
+				rep.TestOnlyTypes = append(rep.TestOnlyTypes, summary)
 			}
 		}
 	}
+	for dir, list := range byDir {
+		rep.Parallels = append(rep.Parallels, detectParallels(dir, l, list, caps.ParallelLOC)...)
+	}
+}
 
-	// 2. Python & TypeScript extraction (unified cross-file analysis)
-	analyzeScriptLang := func(facts []model.FileFact, l model.Lang) {
-		if len(facts) == 0 {
-			return
-		}
-		// Build global symbol reference counts per file (prod vs test)
-		prodFilesWithSym := map[string]map[string]bool{} // sym -> set of prod file paths
-		testFilesWithSym := map[string]int{}             // sym -> count of test refs
-		for _, ff := range facts {
-			rep.FileCount++
-			if ff.IsTest {
-				rep.TestLOC += ff.LOC
-				for sym, cnt := range ff.IdentRefs {
-					testFilesWithSym[sym] += cnt
-				}
-				continue
-			}
-			rep.ProdLOC += ff.LOC
-			rep.ProdLOCByLang[l] += ff.LOC
-			rep.DirLOC[ff.Dir] += ff.LOC
-			rep.FileLOC[ff.Path] = ff.LOC
-			allDirs[ff.Dir] = true
-			if caps.FileLOC > 0 && ff.LOC > caps.FileLOC {
-				rep.BigFiles = append(rep.BigFiles, model.FileSize{Path: ff.Path, Lang: l, LOC: ff.LOC})
-			}
-			for _, imp := range ff.Imports {
-				checkImport(ff.Path, imp, "")
-			}
-			for sym := range ff.IdentRefs {
-				if prodFilesWithSym[sym] == nil {
-					prodFilesWithSym[sym] = map[string]bool{}
-				}
-				prodFilesWithSym[sym][ff.Path] = true
-			}
-		}
+func isScriptTestOnlyType(tf model.TypeFact, summary model.TypeSummary, caps config.Caps) bool {
+	return !isTestHelperDir(tf.Dir) && !isTestHelperFile(tf.DefFile) &&
+		summary.ProdRefs == 0 && summary.TestRefs > 0 && summary.Methods >= 3 && tf.LOC >= caps.TestOnlyLOC
+}
 
-		type scriptType struct {
-			fact     model.TypeFact
-			methods  map[string]bool
-			bodyRefs map[string]bool
-			prodRefs int
-			testRefs int
-		}
-		byDir := map[string][]*scriptType{}
-		recordScriptFileRefs(&rep, facts)
-		for _, ff := range facts {
-			if ff.IsTest {
-				continue
-			}
-			for _, tf := range ff.Types {
-				mset := map[string]bool{}
-				for _, m := range tf.Methods {
-					mset[m] = true
-				}
-				bset := map[string]bool{}
-				for _, r := range tf.BodyRefs {
-					bset[r] = true
-				}
-				// Count prod references in OTHER prod files (and other places in same file outside class?
-				// Other prod files + same-file outside class is safest: if another prod file mentions it, it's used.)
-				otherProd := 0
-				for p := range prodFilesWithSym[tf.Name] {
-					if p != ff.Path {
-						otherProd++
-					}
-				}
-				// Also check if instantiated in same file outside its own declaration (e.g. main.py handler)
-				if ff.IdentRefs[tf.Name] > 1 {
-					// Count extra occurrences beyond the single `class Name` token
-					otherProd += ff.IdentRefs[tf.Name] - 1
-				}
-				testRefs := testFilesWithSym[tf.Name]
-				st := &scriptType{
-					fact:     tf,
-					methods:  mset,
-					bodyRefs: bset,
-					prodRefs: otherProd,
-					testRefs: testRefs,
-				}
-				byDir[tf.Dir] = append(byDir[tf.Dir], st)
+func buildScriptTypeSummary(ff model.FileFact, tf model.TypeFact, l model.Lang, refs scriptSymbolRefs) (parallelCandidate, model.TypeSummary) {
+	mset := stringSet(tf.Methods)
+	bset := stringSet(tf.BodyRefs)
+	otherProd := countScriptOtherProdRefs(ff, tf.Name, refs.prodFiles)
+	testRefs := refs.testRefs[tf.Name]
+	cand := parallelCandidate{
+		name:     tf.Name,
+		file:     tf.DefFile,
+		loc:      tf.LOC,
+		prodRefs: otherProd,
+		methods:  mset,
+		relates:  func(other string) bool { return bset[other] },
+	}
+	summary := model.TypeSummary{
+		Key: tf.DefFile + ":" + tf.Name, Pkg: tf.Dir, Dir: tf.Dir, File: tf.DefFile,
+		Name: tf.Name, Lang: l, Methods: len(mset), Files: 1, LOC: tf.LOC,
+		ProdRefs: otherProd, TestRefs: testRefs,
+	}
+	return cand, summary
+}
 
-				summary := model.TypeSummary{
-					Key:      tf.DefFile + ":" + tf.Name,
-					Pkg:      tf.Dir,
-					Dir:      tf.Dir,
-					File:     tf.DefFile,
-					Name:     tf.Name,
-					Lang:     l,
-					Methods:  len(mset),
-					Files:    1,
-					LOC:      tf.LOC,
-					ProdRefs: otherProd,
-					TestRefs: testRefs,
-				}
-				recordScriptTypeRef(&rep, summary)
-				if len(mset) >= caps.GodMethods {
-					rep.GodTypes = append(rep.GodTypes, summary)
-				}
-				if !isTestHelperDir(tf.Dir) && !isTestHelperFile(tf.DefFile) &&
-					otherProd == 0 && testRefs > 0 && len(mset) >= 3 && tf.LOC >= caps.TestOnlyLOC {
-					rep.TestOnlyTypes = append(rep.TestOnlyTypes, summary)
-				}
-			}
-		}
-
-		for dir, list := range byDir {
-			sort.Slice(list, func(i, j int) bool {
-				if list[i].fact.Name != list[j].fact.Name {
-					return list[i].fact.Name < list[j].fact.Name
-				}
-				return list[i].fact.DefFile < list[j].fact.DefFile
-			})
-			for i := 0; i < len(list); i++ {
-				a := list[i]
-				if len(a.methods) < 5 || a.fact.LOC < caps.ParallelLOC {
-					continue
-				}
-				for j := i + 1; j < len(list); j++ {
-					b := list[j]
-					if a.fact.Name == b.fact.Name {
-						continue
-					}
-					if len(b.methods) < 5 || b.fact.LOC < caps.ParallelLOC {
-						continue
-					}
-					if a.bodyRefs[b.fact.Name] || b.bodyRefs[a.fact.Name] {
-						continue
-					}
-					shared := sharedMethodCount(a.methods, b.methods)
-					minLen := minInt(len(a.methods), len(b.methods))
-					minShared := 12
-					if a.prodRefs == 0 || b.prodRefs == 0 {
-						minShared = 5
-					}
-					if shared >= minShared && float64(shared)/float64(minLen) >= 0.60 {
-						rep.Parallels = append(rep.Parallels, model.ParallelPair{
-							Key:      dir + ":" + a.fact.Name + "<->" + b.fact.Name,
-							Dir:      dir,
-							Lang:     l,
-							A:        a.fact.Name,
-							B:        b.fact.Name,
-							Shared:   shared,
-							ALOC:     a.fact.LOC,
-							BLOC:     b.fact.LOC,
-							AProdRef: a.prodRefs,
-							BProdRef: b.prodRefs,
-						})
-					}
-				}
-			}
+func countScriptOtherProdRefs(ff model.FileFact, typeName string, prodFiles map[string]map[string]bool) int {
+	otherProd := 0
+	for p := range prodFiles[typeName] {
+		if p != ff.Path {
+			otherProd++
 		}
 	}
+	if ff.IdentRefs[typeName] > 1 {
+		otherProd += ff.IdentRefs[typeName] - 1
+	}
+	return otherProd
+}
 
-	analyzeScriptLang(lang.ExtractPy(files), model.LangPy)
-	analyzeScriptLang(lang.ExtractTS(files), model.LangTS)
-	analyzeScriptLang(lang.ExtractGD(files), model.LangGD)
-	analyzeScriptLang(lang.ExtractCPP(files), model.LangCPP)
+func stringSet(items []string) map[string]bool {
+	out := make(map[string]bool, len(items))
+	for _, item := range items {
+		out[item] = true
+	}
+	return out
+}
 
+func sortReport(rep *model.Report, allDirs map[string]bool) {
 	for d := range allDirs {
 		rep.AllDirs = append(rep.AllDirs, d)
 	}
@@ -388,8 +426,6 @@ func Analyze(files []model.SourceFile, cfg config.Config) model.Report {
 	sort.Slice(rep.ForbiddenImports, func(i, j int) bool {
 		return rep.ForbiddenImports[i].Key < rep.ForbiddenImports[j].Key
 	})
-
-	return rep
 }
 
 func sharedMethodCount(a, b map[string]bool) int {

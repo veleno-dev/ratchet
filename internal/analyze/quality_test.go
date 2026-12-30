@@ -373,8 +373,8 @@ func complexFunc(a, b, c, d, e, f, g int) int {
 	cfg.Quality.MaxCognitive = 2
 	cfg.Quality.MaxParams = 5
 	cfg.Quality.Mode = "warn"
-	cfg.Quality.ForbiddenSuffix = "error"
-	cfg.Quality.CodeGolf = "off"
+	cfg.Quality.SetRuleMode("forbidden-suffix", "error")
+	cfg.Quality.SetRuleMode("code-golf", "off")
 
 	baseRep := Analyze([]model.SourceFile{baseGoMod(), goFile("internal/svc/svc.go", baseSrc)}, cfg)
 	headRep := Analyze([]model.SourceFile{baseGoMod(), goFile("internal/svc/svc.go", headSrc)}, cfg)
@@ -448,5 +448,110 @@ func TestFuncTail_PercentilesAndDiffRegression(t *testing.T) {
 	win := EvaluateWindow(baseRep, headRep, WindowStats{Commits: 3}, cfg)
 	if len(filterRule(win.Violations, "func-tail")) == 0 {
 		t.Fatalf("expected EvaluateWindow to include func-tail violations")
+	}
+}
+
+func TestGoSilentCatch_AndSuppress(t *testing.T) {
+	src := `package quiet
+
+func doWork() error { return nil }
+type closer struct{}
+func (closer) Close() error { return nil }
+
+func noisy(err error) {
+	//nolint:errcheck
+	if err != nil {
+	}
+	recover()
+	defer recover()
+	_ = doWork()
+	var c closer
+	_ = c.Close()
+}
+`
+	testSrc := `package quiet
+//nolint:all
+`
+	cfg := config.Default()
+	rep := Analyze([]model.SourceFile{
+		baseGoMod(),
+		goFile("internal/quiet/quiet.go", src),
+		goFile("internal/quiet/quiet_test.go", testSrc),
+	}, cfg)
+	viols := ScanViolations(rep, cfg)
+	silent := filterRule(viols, "silent-catch")
+	if len(silent) != 4 {
+		t.Fatalf("got %d silent-catch violations, want 4: %+v", len(silent), silent)
+	}
+	for _, v := range silent {
+		if strings.Contains(v.Message, "Close") {
+			t.Errorf("excluded Close() flagged: %s", v.Message)
+		}
+	}
+	suppress := filterRule(viols, "suppress-growth")
+	if len(suppress) != 1 || suppress[0].File != "internal/quiet/quiet.go" {
+		t.Fatalf("got %+v, want 1 suppress-growth in quiet.go", suppress)
+	}
+}
+
+func TestFileHygiene_AllLanguages(t *testing.T) {
+	files := []model.SourceFile{
+		goFile("src/utils.ts", "export const x = 1\n"),
+		goFile("src/helpers.tsx", "export const Y = () => null\n"),
+		goFile("app/common.py", "x = 1\n"),
+		goFile("app/server.py", "y = 1\n"),
+	}
+	rep := Analyze(files, config.Default())
+	viols := filterRule(ScanViolations(rep, config.Default()), "file-hygiene")
+	if len(viols) != 3 {
+		t.Fatalf("got %d file-hygiene violations, want 3: %+v", len(viols), viols)
+	}
+}
+
+func TestFuncTail_ExistingGrowth(t *testing.T) {
+	build := func(bodyLines int) model.Report {
+		var sb strings.Builder
+		sb.WriteString("package grow\n\nfunc big() int {\n")
+		for i := 0; i < bodyLines; i++ {
+			sb.WriteString("\t_ = 1\n")
+		}
+		sb.WriteString("\treturn 0\n}\n")
+		cfg := config.Default()
+		cfg.Quality.NewFuncLOC = 20
+		cfg.Quality.FuncLOCSlack = 5
+		return Analyze([]model.SourceFile{baseGoMod(), goFile("internal/grow/grow.go", sb.String())}, cfg)
+	}
+	cfg := config.Default()
+	cfg.Quality.NewFuncLOC = 20
+	cfg.Quality.FuncLOCSlack = 5
+	baseRep := build(25)
+	smallGrow := build(30)
+	bigGrow := build(32)
+	if got := filterRule(Diff(baseRep, smallGrow, cfg), "func-tail"); len(got) != 0 {
+		t.Fatalf("growth within slack flagged: %+v", got)
+	}
+	if got := filterRule(Diff(baseRep, bigGrow, cfg), "func-tail"); len(got) != 1 || got[0].Base != 28 || got[0].Head != 35 {
+		t.Fatalf("expected existing func-tail 28->35, got %+v", got)
+	}
+}
+
+func TestFileLOCFor_PerExtCap(t *testing.T) {
+	cfg := config.Default()
+	cfg.Caps.FileLOC = 100
+	cfg.Caps.FileLOCByExt = map[string]int{".ts": 5}
+	sixLines := "a\nb\nc\nd\ne\nf\n"
+	files := []model.SourceFile{
+		baseGoMod(),
+		goFile("web/app.ts", sixLines),
+		goFile("internal/ok/ok.go", "package ok\n\n\n\n\n\n"),
+	}
+	headRep := Analyze(files, cfg)
+	scan := filterRule(ScanViolations(headRep, cfg), "file-loc")
+	if len(scan) != 1 || scan[0].File != "web/app.ts" || !strings.Contains(scan[0].Message, "cap 5") {
+		t.Fatalf("unexpected scan file-loc violations: %+v", scan)
+	}
+	diff := filterRule(Diff(model.Report{}, headRep, cfg), "file-loc")
+	if len(diff) != 1 || diff[0].File != "web/app.ts" || !strings.Contains(diff[0].Message, "cap 5") {
+		t.Fatalf("unexpected diff file-loc violations: %+v", diff)
 	}
 }

@@ -37,9 +37,10 @@ func ScanViolations(rep model.Report, cfg config.Config) []model.Violation {
 			loc)
 	}
 	for _, bf := range rep.BigFiles {
+		capLOC := cfg.Caps.FileLOCFor(bf.Path)
 		add("file-loc", bf.Path, bf.Path,
-			fmt.Sprintf("%s is %d LOC (cap %d)", bf.Path, bf.LOC, cfg.Caps.FileLOC),
-			fmt.Sprintf("Split %s along responsibility seams into cohesive files <= %d LOC.", bf.Path, cfg.Caps.FileLOC),
+			fmt.Sprintf("%s is %d LOC (cap %d)", bf.Path, bf.LOC, capLOC),
+			fmt.Sprintf("Split %s along responsibility seams into cohesive files <= %d LOC.", bf.Path, capLOC),
 			bf.LOC)
 	}
 	for _, g := range rep.GodTypes {
@@ -116,15 +117,17 @@ func Diff(base, head model.Report, cfg config.Config) []model.Violation {
 		}
 	}
 
-	if cfg.Caps.FileLOC > 0 {
-		for _, bf := range head.BigFiles {
-			bLOC := base.FileLOC[bf.Path]
-			if bLOC == 0 || bf.LOC-bLOC > cfg.Slack.FileLOC {
-				add("file-loc", bf.Path, bf.Path,
-					fmt.Sprintf("%s grew %d -> %d LOC (+%d, cap %d)", bf.Path, bLOC, bf.LOC, bf.LOC-bLOC, cfg.Caps.FileLOC),
-					fmt.Sprintf("Split new logic out of %s into its own file (or delete >=%d lines) so it does not grow.", bf.Path, bf.LOC-max(bLOC, cfg.Caps.FileLOC)),
-					bLOC, bf.LOC)
-			}
+	for _, bf := range head.BigFiles {
+		capLOC := cfg.Caps.FileLOCFor(bf.Path)
+		if capLOC <= 0 {
+			continue
+		}
+		bLOC := base.FileLOC[bf.Path]
+		if bLOC == 0 || bf.LOC-bLOC > cfg.Slack.FileLOC {
+			add("file-loc", bf.Path, bf.Path,
+				fmt.Sprintf("%s grew %d -> %d LOC (+%d, cap %d)", bf.Path, bLOC, bf.LOC, bf.LOC-bLOC, capLOC),
+				fmt.Sprintf("Split new logic out of %s into its own file (or delete >=%d lines) so it does not grow.", bf.Path, bf.LOC-max(bLOC, capLOC)),
+				bLOC, bf.LOC)
 		}
 	}
 
