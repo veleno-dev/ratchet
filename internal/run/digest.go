@@ -9,6 +9,7 @@ import (
 
 	"github.com/veleno-dev/ratchet/internal/config"
 	"github.com/veleno-dev/ratchet/internal/model"
+	"github.com/veleno-dev/ratchet/internal/rules"
 )
 
 const (
@@ -21,27 +22,6 @@ type DigestOpts struct {
 	Config    string
 	WritePath string
 	CheckPath string
-}
-
-var qualityRuleNames = []string{
-	"forbidden-suffix",
-	"test-name",
-	"telescoping-wrapper",
-	"file-hygiene",
-	"code-golf",
-	"func-complexity",
-	"func-params",
-	"func-tail",
-	"ast-clone",
-	"near-duplicate",
-	"pkg-hub",
-	"pkg-island",
-	"file-import-weight",
-	"churn-hotspot",
-	"temp-spike",
-	"temporal-coupling",
-	"ref-drop",
-	"ref-explosion",
 }
 
 func RenderContractDigest(cfg config.Config) string {
@@ -67,7 +47,7 @@ func RenderContractDigest(cfg config.Config) string {
 	writeDigestChangedWith(&b, cfg.ChangedWith)
 
 	var blocking []string
-	for _, rule := range qualityRuleNames {
+	for _, rule := range rules.Load().AllIDs() {
 		if cfg.Quality.RuleMode(rule) == model.SeverityError {
 			blocking = append(blocking, rule)
 		}

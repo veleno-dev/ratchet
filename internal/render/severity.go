@@ -7,31 +7,12 @@ import (
 	"strings"
 
 	"github.com/veleno-dev/ratchet/internal/model"
+	"github.com/veleno-dev/ratchet/internal/rules"
 )
 
-var qualityRuleSet = map[string]bool{
-	"forbidden-suffix":    true,
-	"test-name":           true,
-	"telescoping-wrapper": true,
-	"file-hygiene":        true,
-	"code-golf":           true,
-	"func-complexity":     true,
-	"func-params":         true,
-	"func-tail":           true,
-	"ast-clone":           true,
-	"near-duplicate":      true,
-	"pkg-hub":             true,
-	"pkg-island":          true,
-	"file-import-weight":  true,
-	"churn-hotspot":       true,
-	"temp-spike":          true,
-	"temporal-coupling":   true,
-	"ref-drop":            true,
-	"ref-explosion":       true,
-}
-
 func isQualityRule(rule string) bool {
-	return qualityRuleSet[rule]
+	_, ok := rules.Load().Lookup(rule)
+	return ok
 }
 
 func severityTag(v model.Violation) string {

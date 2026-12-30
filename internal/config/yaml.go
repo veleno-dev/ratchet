@@ -261,6 +261,11 @@ func setCap(c *Caps, k string, n int) error {
 		c.GodFiles = n
 	case "file_loc":
 		c.FileLOC = n
+	case "file_loc_go", "file_loc_ts", "file_loc_tsx", "file_loc_jsx", "file_loc_py":
+		if c.FileLOCByExt == nil {
+			c.FileLOCByExt = map[string]int{}
+		}
+		c.FileLOCByExt["."+strings.TrimPrefix(k, "file_loc_")] = n
 	case "test_only_loc":
 		c.TestOnlyLOC = n
 	case "parallel_loc":

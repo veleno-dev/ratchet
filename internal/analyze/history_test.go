@@ -11,8 +11,8 @@ func TestHistory_ChurnHotspot(t *testing.T) {
 	cfg := config.Default()
 	cfg.Quality.HotspotMinChurn = 8
 	cfg.Quality.HotspotMinCognitive = 20
-	cfg.Quality.TempSpike = "off"
-	cfg.Quality.TemporalCoupling = "off"
+	cfg.Quality.SetRuleMode("temp-spike", "off")
+	cfg.Quality.SetRuleMode("temporal-coupling", "off")
 
 	head := model.Report{
 		FileLOC: map[string]int{
@@ -52,8 +52,8 @@ func TestHistory_ChurnHotspot(t *testing.T) {
 
 func TestHistory_TempSpike(t *testing.T) {
 	cfg := config.Default()
-	cfg.Quality.ChurnHotspot = "off"
-	cfg.Quality.TemporalCoupling = "off"
+	cfg.Quality.SetRuleMode("churn-hotspot", "off")
+	cfg.Quality.SetRuleMode("temporal-coupling", "off")
 	cfg.Quality.TempSpikeRecent = 10
 	cfg.Quality.TempSpikeMinRecent = 4
 
@@ -94,8 +94,8 @@ func TestHistory_TempSpike(t *testing.T) {
 
 func TestHistory_TemporalCoupling(t *testing.T) {
 	cfg := config.Default()
-	cfg.Quality.ChurnHotspot = "off"
-	cfg.Quality.TempSpike = "off"
+	cfg.Quality.SetRuleMode("churn-hotspot", "off")
+	cfg.Quality.SetRuleMode("temp-spike", "off")
 	cfg.Quality.CouplingMinCommits = 5
 	cfg.Quality.CouplingMinPct = 60
 
@@ -207,9 +207,9 @@ func TestHistory_ModesAndWaivers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := config.Default()
-			cfg.Quality.ChurnHotspot = tc.mode
-			cfg.Quality.TempSpike = "off"
-			cfg.Quality.TemporalCoupling = "off"
+			cfg.Quality.SetRuleMode("churn-hotspot", tc.mode)
+			cfg.Quality.SetRuleMode("temp-spike", "off")
+			cfg.Quality.SetRuleMode("temporal-coupling", "off")
 			if tc.waived {
 				cfg.Waivers = []config.Waiver{{Rule: "churn-hotspot", Target: "pkg/hot.go", Reason: "planned split"}}
 			}

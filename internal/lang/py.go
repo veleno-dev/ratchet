@@ -5,9 +5,31 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/veleno-dev/ratchet/internal/config"
 	"github.com/veleno-dev/ratchet/internal/model"
 	"github.com/veleno-dev/ratchet/internal/source"
 )
+
+func extractPyResult(files []model.SourceFile, cfg config.Config) Result {
+	res := Result{Lang: model.LangPy}
+	for _, sf := range files {
+		detected, ok := source.DetectLang(sf.Path)
+		if !ok || detected != model.LangPy || source.IsGenerated(sf.Path, sf.Data) {
+			continue
+		}
+		lines := stripPyStringsAndComments(string(sf.Data))
+		fact := parsePyFileFromLines(sf, lines)
+		res.Files = append(res.Files, fact)
+		if fact.IsTest {
+			continue
+		}
+		module := parsePyModule(sf.Path, lines)
+		res.Funcs = append(res.Funcs, module.funcMetrics()...)
+		res.cloneBlocks = append(res.cloneBlocks, module.cloneBlocks()...)
+		res.QualityFindings = append(res.QualityFindings, extractPyQuality(sf, module, cfg)...)
+	}
+	return res
+}
 
 var pyIgnoredDunders = map[string]bool{
 	"__init__": true, "__new__": true, "__del__": true, "__post_init__": true,
@@ -17,145 +39,161 @@ var pyIgnoredDunders = map[string]bool{
 	"__enter__": true, "__exit__": true, "__aenter__": true, "__aexit__": true,
 }
 
-func ExtractPy(files []model.SourceFile) []model.FileFact {
-	var out []model.FileFact
-	for _, sf := range files {
-		l, ok := source.DetectLang(sf.Path)
-		if !ok || l != model.LangPy || source.IsGenerated(sf.Path, sf.Data) {
-			continue
-		}
-		out = append(out, parsePyFile(sf))
-	}
-	return out
+type openPyClass struct {
+	name         string
+	indent       int
+	methodIndent int
+	startLine    int
+	lastLine     int
+	methods      map[string]bool
+	bodyRefs     map[string]bool
 }
 
-func parsePyFile(sf model.SourceFile) model.FileFact {
-	dir := path.Dir(sf.Path)
-	if dir == "." {
-		dir = ""
-	}
-	ff := model.FileFact{
-		Path:      sf.Path,
-		Dir:       dir,
-		Pkg:       dir,
-		Lang:      model.LangPy,
-		IsTest:    source.IsTestFile(sf.Path),
-		LOC:       source.CountLines(sf.Data),
-		IdentRefs: map[string]int{},
-	}
+type pyFileParser struct {
+	dir  string
+	path string
+	fact model.FileFact
+	cur  *openPyClass
+}
 
-	lines := stripPyStringsAndComments(string(sf.Data))
-	type openClass struct {
-		name         string
-		indent       int
-		methodIndent int
-		startLine    int
-		lastLine     int
-		methods      map[string]bool
-		bodyRefs     map[string]bool
+func parsePyFileFromLines(sf model.SourceFile, lines []string) model.FileFact {
+	dir := fileDir(sf.Path)
+	parser := &pyFileParser{
+		dir:  dir,
+		path: sf.Path,
+		fact: model.FileFact{
+			Path:      sf.Path,
+			Dir:       dir,
+			Pkg:       dir,
+			Lang:      model.LangPy,
+			IsTest:    source.IsTestFile(sf.Path),
+			LOC:       source.CountLines(sf.Data),
+			IdentRefs: map[string]int{},
+		},
 	}
-	var cur *openClass
-	closeClass := func() {
-		if cur == nil {
-			return
-		}
-		tf := model.TypeFact{
-			Pkg:     dir,
-			Dir:     dir,
-			Name:    cur.name,
-			Lang:    model.LangPy,
-			DefFile: sf.Path,
-			Files:   []string{sf.Path},
-			LOC:     cur.lastLine - cur.startLine + 1,
-		}
-		for m := range cur.methods {
-			tf.Methods = append(tf.Methods, m)
-		}
-		for r := range cur.bodyRefs {
-			tf.BodyRefs = append(tf.BodyRefs, r)
-		}
-		ff.Types = append(ff.Types, tf)
-		cur = nil
-	}
-
 	for idx, line := range lines {
-		lineNo := idx + 1
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		indent := countIndent(line)
+		parser.parseLine(line, idx+1)
+	}
+	parser.closeClass()
+	return parser.fact
+}
 
-		if cur != nil && indent <= cur.indent {
-			closeClass()
-		}
+func (p *pyFileParser) parseLine(line string, lineNo int) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return
+	}
+	indent := countIndent(line)
+	if p.cur != nil && indent <= p.cur.indent {
+		p.closeClass()
+	}
+	p.recordImport(trimmed)
+	if p.tryOpenClass(trimmed, indent, lineNo) {
+		return
+	}
+	if p.cur != nil {
+		p.recordClassLine(trimmed, indent, lineNo)
+	}
+	for _, id := range extractIdents(trimmed) {
+		p.fact.IdentRefs[id]++
+	}
+}
 
-		// Imports
-		if strings.HasPrefix(trimmed, "import ") {
-			rest := strings.TrimPrefix(trimmed, "import ")
-			for _, part := range strings.Split(rest, ",") {
-				mod := strings.Fields(strings.TrimSpace(part))
-				if len(mod) > 0 {
-					ff.RawImports = append(ff.RawImports, mod[0])
-					ff.Imports = append(ff.Imports, resolvePyImport(dir, mod[0]))
-				}
-			}
-		} else if strings.HasPrefix(trimmed, "from ") {
-			if impIdx := strings.Index(trimmed, " import "); impIdx > 5 {
-				mod := strings.TrimSpace(trimmed[5:impIdx])
-				if mod != "" {
-					ff.RawImports = append(ff.RawImports, mod)
-					ff.Imports = append(ff.Imports, resolvePyImport(dir, mod))
-				}
-			}
-		}
+func (p *pyFileParser) closeClass() {
+	if p.cur == nil {
+		return
+	}
+	tf := model.TypeFact{
+		Pkg:     p.dir,
+		Dir:     p.dir,
+		Name:    p.cur.name,
+		Lang:    model.LangPy,
+		DefFile: p.path,
+		Files:   []string{p.path},
+		LOC:     p.cur.lastLine - p.cur.startLine + 1,
+	}
+	for m := range p.cur.methods {
+		tf.Methods = append(tf.Methods, m)
+	}
+	for r := range p.cur.bodyRefs {
+		tf.BodyRefs = append(tf.BodyRefs, r)
+	}
+	p.fact.Types = append(p.fact.Types, tf)
+	p.cur = nil
+}
 
-		// Class declaration (top-level or nested; track top-level classes cleanly)
-		if strings.HasPrefix(trimmed, "class ") && cur == nil {
-			name := extractIdentAfter(trimmed, "class ")
-			if name != "" {
-				cur = &openClass{
-					name:         name,
-					indent:       indent,
-					methodIndent: -1,
-					startLine:    lineNo,
-					lastLine:     lineNo,
-					methods:      map[string]bool{},
-					bodyRefs:     map[string]bool{},
-				}
-				continue
-			}
-		}
-
-		if cur != nil {
-			cur.lastLine = lineNo
-			defName := ""
-			if strings.HasPrefix(trimmed, "def ") {
-				defName = extractIdentAfter(trimmed, "def ")
-			} else if strings.HasPrefix(trimmed, "async def ") {
-				defName = extractIdentAfter(trimmed, "async def ")
-			}
-			if defName != "" {
-				if cur.methodIndent < 0 || indent <= cur.methodIndent {
-					cur.methodIndent = indent
-					if !pyIgnoredDunders[defName] {
-						cur.methods[defName] = true
-					}
-				}
-			}
-			for _, id := range extractIdents(trimmed) {
-				if id != cur.name {
-					cur.bodyRefs[id] = true
-				}
+func (p *pyFileParser) recordImport(trimmed string) {
+	if strings.HasPrefix(trimmed, "import ") {
+		rest := strings.TrimPrefix(trimmed, "import ")
+		for _, part := range strings.Split(rest, ",") {
+			mod := strings.Fields(strings.TrimSpace(part))
+			if len(mod) > 0 {
+				p.fact.RawImports = append(p.fact.RawImports, mod[0])
+				p.fact.Imports = append(p.fact.Imports, resolvePyImport(p.dir, mod[0]))
 			}
 		}
+		return
+	}
+	if !strings.HasPrefix(trimmed, "from ") {
+		return
+	}
+	impIdx := strings.Index(trimmed, " import ")
+	if impIdx <= 5 {
+		return
+	}
+	mod := strings.TrimSpace(trimmed[5:impIdx])
+	if mod == "" {
+		return
+	}
+	p.fact.RawImports = append(p.fact.RawImports, mod)
+	p.fact.Imports = append(p.fact.Imports, resolvePyImport(p.dir, mod))
+}
 
-		for _, id := range extractIdents(trimmed) {
-			ff.IdentRefs[id]++
+func (p *pyFileParser) tryOpenClass(trimmed string, indent, lineNo int) bool {
+	if !strings.HasPrefix(trimmed, "class ") || p.cur != nil {
+		return false
+	}
+	name := extractIdentAfter(trimmed, "class ")
+	if name == "" {
+		return false
+	}
+	p.cur = &openPyClass{
+		name:         name,
+		indent:       indent,
+		methodIndent: -1,
+		startLine:    lineNo,
+		lastLine:     lineNo,
+		methods:      map[string]bool{},
+		bodyRefs:     map[string]bool{},
+	}
+	return true
+}
+
+func (p *pyFileParser) recordClassLine(trimmed string, indent, lineNo int) {
+	p.cur.lastLine = lineNo
+	if defName := pyDefName(trimmed); defName != "" {
+		if p.cur.methodIndent < 0 || indent <= p.cur.methodIndent {
+			p.cur.methodIndent = indent
+			if !pyIgnoredDunders[defName] {
+				p.cur.methods[defName] = true
+			}
 		}
 	}
-	closeClass()
-	return ff
+	for _, id := range extractIdents(trimmed) {
+		if id != p.cur.name {
+			p.cur.bodyRefs[id] = true
+		}
+	}
+}
+
+func pyDefName(trimmed string) string {
+	if strings.HasPrefix(trimmed, "def ") {
+		return extractIdentAfter(trimmed, "def ")
+	}
+	if strings.HasPrefix(trimmed, "async def ") {
+		return extractIdentAfter(trimmed, "async def ")
+	}
+	return ""
 }
 
 // stripPyStringsAndComments replaces string literal interiors and '#' comments with spaces,
@@ -299,4 +337,65 @@ func extractIdents(s string) []string {
 		}
 	}
 	return out
+}
+
+var pyKeywords = map[string]bool{
+	"def": true, "async": true, "return": true, "if": true, "elif": true, "else": true,
+	"for": true, "while": true, "try": true, "except": true, "finally": true, "with": true,
+	"as": true, "in": true, "not": true, "and": true, "or": true, "is": true,
+	"pass": true, "break": true, "continue": true, "raise": true, "yield": true, "await": true,
+	"import": true, "from": true, "class": true, "lambda": true, "assert": true, "del": true,
+	"global": true, "nonlocal": true, "None": true, "True": true, "False": true,
+}
+
+func tokenizePyStmt(text string) []string {
+	var tokens []string
+	for i := 0; i < len(text); {
+		if text[i] == ' ' || text[i] == '\t' {
+			i++
+			continue
+		}
+		tok, next := nextPyToken(text, i)
+		tokens = append(tokens, tok)
+		i = next
+	}
+	return tokens
+}
+
+func nextPyToken(text string, i int) (string, int) {
+	ch := text[i]
+	if unicode.IsLetter(rune(ch)) || ch == '_' {
+		return scanPyWordToken(text, i)
+	}
+	if ch >= '0' && ch <= '9' {
+		for i < len(text) && ((text[i] >= '0' && text[i] <= '9') || text[i] == '.') {
+			i++
+		}
+		return "NUM", i
+	}
+	if i+1 < len(text) && isTwoCharPyOp(text[i:i+2]) {
+		return text[i : i+2], i + 2
+	}
+	return string(ch), i + 1
+}
+
+func scanPyWordToken(text string, start int) (string, int) {
+	i := start + 1
+	for i < len(text) && (isIdentChar(text[i]) || (text[i] >= '0' && text[i] <= '9')) {
+		i++
+	}
+	word := text[start:i]
+	if pyKeywords[word] {
+		return word, i
+	}
+	return "ID", i
+}
+
+func isTwoCharPyOp(op string) bool {
+	switch op {
+	case "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "//", "**", "->":
+		return true
+	default:
+		return false
+	}
 }

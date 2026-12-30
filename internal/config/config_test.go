@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -397,5 +398,46 @@ func TestQualityYAML_InvalidModeRejected(t *testing.T) {
 				t.Fatalf("expected error containing %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestQualityJSON_RuleModesNormalized(t *testing.T) {
+	var q Quality
+	raw := `{"rule_modes":{"code_golf":"warn","py_broad_except":"error"}}`
+	if err := json.Unmarshal([]byte(raw), &q); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if got := q.RuleMode("code-golf"); got != "warn" {
+		t.Errorf("pre-Validate RuleMode(code-golf) = %q, want warn", got)
+	}
+	if err := q.Validate(); err != nil {
+		t.Fatalf("Validate failed: %v", err)
+	}
+	if _, rawExists := q.RuleModes["code_golf"]; rawExists {
+		t.Errorf("expected snake_case key removed after Validate: %+v", q.RuleModes)
+	}
+	if got := q.RuleModes["code-golf"]; got != "warn" {
+		t.Errorf("RuleModes[code-golf] = %q, want warn", got)
+	}
+	if got := q.RuleMode("py-broad-except"); got != "error" {
+		t.Errorf("RuleMode(py-broad-except) = %q, want error", got)
+	}
+}
+
+func TestCapsYAML_FileLOCTsx(t *testing.T) {
+	dir := t.TempDir()
+	yamlText := "version: 1\ncaps:\n  file_loc: 400\n  file_loc_tsx: 200\n"
+	if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(yamlText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(dir, "")
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if got := cfg.Caps.FileLOCFor("src/App.tsx"); got != 200 {
+		t.Errorf("FileLOCFor(App.tsx) = %d, want 200", got)
+	}
+	if got := cfg.Caps.FileLOCFor("src/util.ts"); got != 400 {
+		t.Errorf("FileLOCFor(util.ts) = %d, want 400", got)
 	}
 }

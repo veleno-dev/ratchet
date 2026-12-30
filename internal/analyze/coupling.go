@@ -18,19 +18,13 @@ func pkgDirLabel(dir string) string {
 	return dir
 }
 
-func applyGoCoupling(rep *model.Report, goRes lang.GoResult, files []model.SourceFile, cfg config.Config) {
+func applyGoCoupling(rep *model.Report, goRes lang.GoResult, cfg config.Config) {
 	if len(goRes.FileImportWeights) > 0 {
 		rep.FileImportWeights = make(map[string]int, len(goRes.FileImportWeights))
 		for filePath, weight := range goRes.FileImportWeights {
 			rep.FileImportWeights[filePath] = weight
 		}
 	}
-	clones := lang.DetectGoClones(goRes.CloneBlocks, cfg.Quality.CloneMinTokens)
-	if len(clones) > 0 {
-		rep.QualityFindings = append(rep.QualityFindings, clones...)
-		sortQualityFindings(rep.QualityFindings)
-	}
-	rep.NearDuplicates = detectNearDuplicates(files, cfg)
 	rep.PkgHubs = computePkgHubs(goRes, cfg.Quality.HubMinFanIn, cfg.Quality.HubMinFanOut)
 	rep.PkgIslands = computePkgIslands(goRes, cfg.Quality.IslandMinFiles)
 }

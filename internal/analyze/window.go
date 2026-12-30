@@ -6,6 +6,7 @@ import (
 
 	"github.com/veleno-dev/ratchet/internal/config"
 	"github.com/veleno-dev/ratchet/internal/model"
+	"github.com/veleno-dev/ratchet/internal/rules"
 )
 
 type WindowStats struct {
@@ -51,28 +52,7 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 	if stats.Added > 0 {
 		delPct = (stats.Deleted * 100) / stats.Added
 	}
-
-	baseDirs := map[string]bool{}
-	for _, d := range baseRep.AllDirs {
-		baseDirs[d] = true
-	}
-	headDirs := map[string]bool{}
-	for _, d := range headRep.AllDirs {
-		headDirs[d] = true
-	}
-	var newDirs, deletedDirs []string
-	for _, d := range headRep.AllDirs {
-		if !baseDirs[d] {
-			newDirs = append(newDirs, d)
-		}
-	}
-	for _, d := range baseRep.AllDirs {
-		if !headDirs[d] {
-			deletedDirs = append(deletedDirs, d)
-		}
-	}
-	sort.Strings(newDirs)
-	sort.Strings(deletedDirs)
+	newDirs, deletedDirs := diffDirs(baseRep.AllDirs, headRep.AllDirs)
 
 	rep := WindowReport{
 		BaseSHA:          stats.BaseSHA,
@@ -89,49 +69,107 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 		DeletedDirs:      deletedDirs,
 	}
 
-	add := func(rule, target, file, msg, fix string, bVal, hVal int) {
-		if cfg.IsWaived(rule, target) {
-			return
-		}
-		rep.Violations = append(rep.Violations, model.Violation{
-			Rule: rule, Target: target, File: file, Message: msg, Fix: fix, Base: bVal, Head: hVal,
+	if w.MaxAdded > 0 && stats.Added >= w.MaxAdded && delPct < w.MinDelPct {
+		appendWindowViolation(&rep, cfg, model.Violation{
+			Rule:    "window-bloat-budget",
+			Target:  "window",
+			Message: fmt.Sprintf("last %d merges added +%d / -%d prod LOC (%d%% deletion < %d%%)", stats.Commits, stats.Added, stats.Deleted, delPct, w.MinDelPct),
+			Fix:     "Schedule a teardown/consolidation pass with net negative LOC or freeze superseded legacy paths in ratchet.yaml.",
+			Base:    stats.Deleted,
+			Head:    stats.Added,
 		})
 	}
 
-	// 1. Cumulative additive bloat budget
-	if w.MaxAdded > 0 && stats.Added >= w.MaxAdded && delPct < w.MinDelPct {
-		add("window-bloat-budget", "window", "",
-			fmt.Sprintf("last %d merges added +%d / -%d prod LOC (%d%% deletion < %d%%)",
-				stats.Commits, stats.Added, stats.Deleted, delPct, w.MinDelPct),
-			"Schedule a teardown/consolidation pass with net negative LOC or freeze superseded legacy paths in ratchet.yaml.",
-			stats.Deleted, stats.Added)
+	evaluateWindowFileCreep(&rep, baseRep, headRep, stats, cfg)
+	evaluateWindowCmdCreep(&rep, baseRep, headRep, stats, cfg)
+	evaluateWindowFreezeCreep(&rep, baseRep, headRep, stats, cfg)
+
+	if w.MaxNewDirs > 0 && len(newDirs) >= w.MaxNewDirs && len(deletedDirs) == 0 {
+		appendWindowViolation(&rep, cfg, model.Violation{
+			Rule:    "window-dir-fanout",
+			Target:  "dirs",
+			Message: fmt.Sprintf("added %d new prod dirs with 0 deleted across last %d merges", len(newDirs), stats.Commits),
+			Fix:     "Review new directories for parallel/superseded paths, consolidate duplicates, or freeze legacy paths.",
+			Head:    len(newDirs),
+		})
 	}
 
-	// 2. Cumulative over-cap file creep & repeated churn across PRs
+	winCfg := cfg
+	winCfg.Slack.GodMethods = cfg.Window.GodMethods
+	for _, v := range Diff(baseRep, headRep, winCfg) {
+		if isWindowRegressionRule(v.Rule) {
+			rep.Violations = append(rep.Violations, v)
+		}
+	}
+
+	return rep
+}
+
+func appendWindowViolation(rep *WindowReport, cfg config.Config, v model.Violation) {
+	if cfg.IsWaived(v.Rule, v.Target) {
+		return
+	}
+	rep.Violations = append(rep.Violations, v)
+}
+
+func diffDirs(baseAll, headAll []string) ([]string, []string) {
+	baseDirs := make(map[string]bool, len(baseAll))
+	for _, d := range baseAll {
+		baseDirs[d] = true
+	}
+	headDirs := make(map[string]bool, len(headAll))
+	for _, d := range headAll {
+		headDirs[d] = true
+	}
+	var newDirs, deletedDirs []string
+	for _, d := range headAll {
+		if !baseDirs[d] {
+			newDirs = append(newDirs, d)
+		}
+	}
+	for _, d := range baseAll {
+		if !headDirs[d] {
+			deletedDirs = append(deletedDirs, d)
+		}
+	}
+	sort.Strings(newDirs)
+	sort.Strings(deletedDirs)
+	return newDirs, deletedDirs
+}
+
+func evaluateWindowFileCreep(rep *WindowReport, baseRep, headRep model.Report, stats WindowStats, cfg config.Config) {
+	w := cfg.Window
 	for _, bf := range headRep.BigFiles {
 		bLOC := baseRep.FileLOC[bf.Path]
 		delta := bf.LOC - bLOC
-		commits := stats.FileGrowthCommits[bf.Path]
 		if delta <= 0 {
 			continue
 		}
-		crossedCap := bLOC <= cfg.Caps.FileLOC
+		commits := stats.FileGrowthCommits[bf.Path]
+		crossedCap := bLOC <= cfg.Caps.FileLOCFor(bf.Path)
 		overGrowth := w.FileGrowth > 0 && delta > w.FileGrowth
 		overChurn := w.ChurnCommits > 0 && commits >= w.ChurnCommits && delta >= 30
-		if crossedCap || overGrowth || overChurn {
-			rep.ChurnFiles = append(rep.ChurnFiles, ChurnFile{
-				Path: bf.Path, BaseLOC: bLOC, HeadLOC: bf.LOC, Delta: delta, Commits: commits,
-			})
-			add("window-file-creep", bf.Path, bf.Path,
-				fmt.Sprintf("%s crept %d -> %d LOC (+%d across %d commits in last %d merges)",
-					bf.Path, bLOC, bf.LOC, delta, commits, stats.Commits),
-				fmt.Sprintf("Extract a cohesive module out of %s so small PRs stop piling onto it.", bf.Path),
-				bLOC, bf.LOC)
+		if !crossedCap && !overGrowth && !overChurn {
+			continue
 		}
+		rep.ChurnFiles = append(rep.ChurnFiles, ChurnFile{
+			Path: bf.Path, BaseLOC: bLOC, HeadLOC: bf.LOC, Delta: delta, Commits: commits,
+		})
+		appendWindowViolation(rep, cfg, model.Violation{
+			Rule:    "window-file-creep",
+			Target:  bf.Path,
+			File:    bf.Path,
+			Message: fmt.Sprintf("%s crept %d -> %d LOC (+%d across %d commits in last %d merges)", bf.Path, bLOC, bf.LOC, delta, commits, stats.Commits),
+			Fix:     fmt.Sprintf("Extract a cohesive module out of %s so small PRs stop piling onto it.", bf.Path),
+			Base:    bLOC,
+			Head:    bf.LOC,
+		})
 	}
+}
 
-	// 3. Cumulative cmd/* binary creep
-	var headBins []string
+func evaluateWindowCmdCreep(rep *WindowReport, baseRep, headRep model.Report, stats WindowStats, cfg config.Config) {
+	w := cfg.Window
+	headBins := make([]string, 0, len(headRep.CmdBins))
 	for bin := range headRep.CmdBins {
 		headBins = append(headBins, bin)
 	}
@@ -139,53 +177,57 @@ func EvaluateWindow(baseRep, headRep model.Report, stats WindowStats, cfg config
 	for _, bin := range headBins {
 		hLOC := headRep.CmdBins[bin]
 		bLOC := baseRep.CmdBins[bin]
-		if hLOC > cfg.Caps.CmdLOC && (bLOC <= cfg.Caps.CmdLOC || (w.CmdGrowth > 0 && hLOC-bLOC > w.CmdGrowth)) {
-			add("window-cmd-creep", bin, "",
-				fmt.Sprintf("%s crept %d -> %d LOC (+%d across last %d merges)",
-					bin, bLOC, hLOC, hLOC-bLOC, stats.Commits),
-				fmt.Sprintf("Extract domain logic from %s into internal/ packages.", bin),
-				bLOC, hLOC)
+		if hLOC <= cfg.Caps.CmdLOC {
+			continue
 		}
+		if bLOC > cfg.Caps.CmdLOC && (w.CmdGrowth <= 0 || hLOC-bLOC <= w.CmdGrowth) {
+			continue
+		}
+		appendWindowViolation(rep, cfg, model.Violation{
+			Rule:    "window-cmd-creep",
+			Target:  bin,
+			Message: fmt.Sprintf("%s crept %d -> %d LOC (+%d across last %d merges)", bin, bLOC, hLOC, hLOC-bLOC, stats.Commits),
+			Fix:     fmt.Sprintf("Extract domain logic from %s into internal/ packages.", bin),
+			Base:    bLOC,
+			Head:    hLOC,
+		})
 	}
+}
 
-	// 4. Cumulative frozen legacy path creep
+func evaluateWindowFreezeCreep(rep *WindowReport, baseRep, headRep model.Report, stats WindowStats, cfg config.Config) {
+	w := cfg.Window
+	if w.FreezeGrowth <= 0 {
+		return
+	}
 	for _, fr := range cfg.Freeze {
 		bLOC := baseRep.PrefixLOC(fr.Path)
 		hLOC := headRep.PrefixLOC(fr.Path)
-		if w.FreezeGrowth > 0 && hLOC-bLOC > w.FreezeGrowth {
-			msg := fmt.Sprintf("frozen %s crept %d -> %d LOC (+%d across last %d merges)",
-				fr.Path, bLOC, hLOC, hLOC-bLOC, stats.Commits)
-			if fr.Reason != "" {
-				msg += " (" + fr.Reason + ")"
-			}
-			add("window-freeze-creep", fr.Path, "", msg,
-				fmt.Sprintf("Stop landing incremental additions in %s; finish migrating callers and delete legacy code.", fr.Path),
-				bLOC, hLOC)
+		if hLOC-bLOC <= w.FreezeGrowth {
+			continue
 		}
-	}
-
-	// 5. Pure additive directory / package fan-out
-	if w.MaxNewDirs > 0 && len(newDirs) >= w.MaxNewDirs && len(deletedDirs) == 0 {
-		add("window-dir-fanout", "dirs", "",
-			fmt.Sprintf("added %d new prod dirs with 0 deleted across last %d merges",
-				len(newDirs), stats.Commits),
-			"Review new directories for parallel/superseded paths, consolidate duplicates, or freeze legacy paths.",
-			0, len(newDirs))
-	}
-
-	// 6. Structural regressions across the window (reuse Diff rules so waivers apply)
-	winCfg := cfg
-	winCfg.Slack.GodMethods = cfg.Window.GodMethods
-	for _, v := range Diff(baseRep, headRep, winCfg) {
-		switch v.Rule {
-		case "god-type", "test-only-prod", "parallel-impl", "unwired-pkg", "forbid-import", "protect-file", "protect-files", "protect-loc",
-			"forbidden-suffix", "test-name", "telescoping-wrapper", "file-hygiene", "code-golf", "func-complexity", "func-params", "func-tail",
-			"ast-clone", "near-duplicate", "pkg-hub", "pkg-island", "file-import-weight", "ref-drop", "ref-explosion":
-			rep.Violations = append(rep.Violations, v)
+		msg := fmt.Sprintf("frozen %s crept %d -> %d LOC (+%d across last %d merges)", fr.Path, bLOC, hLOC, hLOC-bLOC, stats.Commits)
+		if fr.Reason != "" {
+			msg += " (" + fr.Reason + ")"
 		}
+		appendWindowViolation(rep, cfg, model.Violation{
+			Rule:    "window-freeze-creep",
+			Target:  fr.Path,
+			Message: msg,
+			Fix:     fmt.Sprintf("Stop landing incremental additions in %s; finish migrating callers and delete legacy code.", fr.Path),
+			Base:    bLOC,
+			Head:    hLOC,
+		})
 	}
+}
 
-	return rep
+func isWindowRegressionRule(rule string) bool {
+	switch rule {
+	case "god-type", "test-only-prod", "parallel-impl", "unwired-pkg", "forbid-import",
+		"protect-file", "protect-files", "protect-loc":
+		return true
+	}
+	_, ok := rules.Load().Lookup(rule)
+	return ok
 }
 
 type violationKey struct {

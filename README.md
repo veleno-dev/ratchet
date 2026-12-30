@@ -59,7 +59,7 @@ ratchet digest --check AGENTS.md
 | Rule | Languages | What it blocks |
 |---|---|---|
 | `cmd-loc` | Go | `cmd/*` binary prod LOC above cap (default `1000`) |
-| `file-loc` | Go, TS, Py | Single prod file above cap (default `800`) |
+| `file-loc` | Go, TS, Py | Single prod file above cap (default `800`; `.tsx`/`.jsx` default `250`) |
 | `god-type` | Go, TS, Py | Struct/class above method/file cap (default `30` methods / `15` in `cmd/*`) |
 | `test-only-prod` | Go, TS, Py | Non-test type with `0` prod refs and `>0` test refs (`>=150` LOC) |
 | `parallel-impl` | Go, TS, Py | Sibling non-delegating implementations sharing `>=60%` of `>=5` methods (`>=150` LOC each) |
@@ -72,12 +72,27 @@ ratchet digest --check AGENTS.md
 | `forbidden-suffix` | Go | Types ending in `Iface`/`Interface`/`Impl`/`Helper`/`Util` or struct fields ending in `JSON` (default `error`) |
 | `test-name` | Go | Overlong or prose-sentence `Test*` names (default `warn`) |
 | `telescoping-wrapper` | Go | `<A>With<Rest>` wrappers delegating directly to `<A>` (default `error`) |
-| `file-hygiene` | Go | Junk-drawer filenames (`util.go`, `helpers.go`, etc.) or mixed naming conventions (default `error`) |
-| `code-golf` | Go | `map[bool]...{...}[...]`, vowelless 2–4 char names, or unrelated multi-assignments (default `error`) |
-| `func-complexity` | Go | Production function cognitive complexity above cap (default `warn`) |
-| `func-params` | Go | Production function parameter count above cap (default `warn`) |
-| `func-tail` | Go | Production function LOC tail (`p95`/`p99`) growth or new oversized function (default `warn`) |
-| `ast-clone` | Go | Structurally identical AST blocks across files above token threshold (default `warn`) |
+| `file-hygiene` | Go, TS, Py | Junk-drawer filenames (`utils.*`, `helpers.*`, `common.*`, `types.*`, etc.) or mixed naming styles (default `error`) |
+| `code-golf` | Go, TS, Py | Vowelless 2–4 char names, semicolon packing, nested ternary / `map[bool]` hacks, Go multi-assign (default `error`) |
+| `func-complexity` | Go, TS, Py | Production function cognitive complexity above cap (default `warn`) |
+| `func-params` | Go, TS, Py | Production function parameter count above cap (default `warn`) |
+| `func-tail` | Go, TS, Py | New or growing oversized production function (`>new_func_loc`) or repo `p95`/`p99` growth (default `warn`) |
+| `ast-clone` | Go, TS, Py | Structurally identical code blocks across or within files above token threshold (default `warn`) |
+| `silent-catch` | Go, TS, Py | Empty `catch {}` / `except: pass` / `if err != nil {}`, silent `recover()`, or discarded Go call errors (default `warn`) |
+| `suppress-growth` | Go, TS, Py | New linter or typechecker suppression comments (`//nolint`, `eslint-disable`, `@ts-ignore`, `# noqa`, `# type: ignore`) (default `warn`) |
+| `tsx-components-per-file` | TSX/JSX | More than one JSX component declared in a single file (default `warn`) |
+| `tsx-component-loc` | TSX/JSX | JSX component exceeding `max_component_loc` (default `100`, `warn`) |
+| `tsx-mixed-logic` | TSX/JSX | Top-level non-component helper/parser function `>= max_mixed_logic_loc` mixed into a JSX component file (default `warn`) |
+| `ts-callback-depth` | TS/JS | Deeply nested callbacks/closures `>= max_callback_depth` (default `3`, `warn`) |
+| `tsx-hook-sprawl` | TSX/JSX | Component exceeding state hooks (`6`) or effect hooks (`3`) cap (default `warn`) |
+| `ts-any-leak` | TS | Explicit `: any` or `as any` escape hatches (default `warn`) |
+| `ts-export-sprawl` | TS/JS | Single module exporting more than `max_ts_exports` symbols (default `15`, `warn`) |
+| `py-nested-def` | Python | Oversized (`>=8` LOC) or multiple nested `def` inside one function (default `warn`) |
+| `py-monkey-patch` | Python | Runtime patching of foreign `._priv = ...` or `MethodType(...)` (default `warn`) |
+| `py-inline-import` | Python | `import` / `from ... import` inside a function body (default `warn`) |
+| `py-kwargs-soup` | Python | Untyped `*args, **kwargs` passthrough (non-decorator) or `**kwargs` dict unpacking (default `warn`) |
+| `py-broad-except` | Python | Bare `except:` or `except Exception:` without re-raising (default `warn`) |
+| `py-top-level-sprawl` | Python | More than `max_py_top_level` executable top-level statements outside functions (default `25`, `warn`) |
 | `near-duplicate` | All | Non-test prod files with normalized-line similarity above threshold (default `warn`) |
 | `pkg-hub` | Go | Internal package with both fan-in and fan-out at or above threshold (default `warn`) |
 | `pkg-island` | Go | Package with disconnected prod file components (default `warn`) |
@@ -110,6 +125,8 @@ caps:
   god_methods: 30
   god_files: 4
   file_loc: 800
+  file_loc_tsx: 250
+  file_loc_jsx: 250
   test_only_loc: 150
   parallel_loc: 150
 
@@ -162,7 +179,16 @@ quality:
   max_cognitive: 18
   max_params: 5
   new_func_loc: 90
+  func_loc_slack: 10
   tail_min_funcs: 20
+  max_component_loc: 100
+  max_components_per_file: 1
+  max_mixed_logic_loc: 25
+  max_callback_depth: 3
+  max_state_hooks: 6
+  max_effect_hooks: 3
+  max_ts_exports: 15
+  max_py_top_level: 25
   clone_min_tokens: 45
   near_dup_pct: 85
   near_dup_min_lines: 25

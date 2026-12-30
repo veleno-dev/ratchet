@@ -5,6 +5,7 @@ type tsTokKind int
 const (
 	tsWord tsTokKind = iota
 	tsStr
+	tsNum
 	tsSym
 )
 
@@ -14,189 +15,283 @@ type tsTok struct {
 	line int
 }
 
-func lexTS(src string) []tsTok {
-	var out []tsTok
-	n := len(src)
-	line := 1
-	i := 0
-	var tplStack []int
-	braceDepth := 0
+type tsLexer struct {
+	src        string
+	pos        int
+	line       int
+	braceDepth int
+	tplStack   []int
+	out        []tsTok
+}
 
-	canStartRegex := func() bool {
-		if len(out) == 0 {
-			return true
+func lexTS(src string) []tsTok {
+	lexer := tsLexer{src: src, line: 1}
+	return lexer.lex()
+}
+
+func (l *tsLexer) lex() []tsTok {
+	n := len(l.src)
+	for l.pos < n {
+		ch := l.src[l.pos]
+		if l.skipTrivia(ch) {
+			continue
 		}
-		prev := out[len(out)-1]
-		if prev.kind == tsWord {
-			switch prev.val {
-			case "return", "throw", "case", "typeof", "void", "delete", "in", "of", "else", "do", "yield", "await":
-				return true
-			}
-			return false
+		if l.readLiteralOrWord(ch) {
+			continue
 		}
-		if prev.kind == tsStr {
-			return false
+		if l.readMultiOp() {
+			continue
 		}
-		switch prev.val {
-		case ")", "]", "++", "--":
-			return false
-		}
+		l.readSymbol(ch)
+	}
+	return l.out
+}
+
+func (l *tsLexer) skipTrivia(ch byte) bool {
+	if ch == '\n' {
+		l.line++
+		l.pos++
 		return true
 	}
-
-	skipTemplateBody := func() {
-		for i < n {
-			ch := src[i]
-			if ch == '\\' && i+1 < n {
-				if src[i+1] == '\n' {
-					line++
-				}
-				i += 2
-				continue
-			}
-			if ch == '`' {
-				i++
-				return
-			}
-			if ch == '$' && i+1 < n && src[i+1] == '{' {
-				i += 2
-				tplStack = append(tplStack, braceDepth)
-				braceDepth++
-				return
-			}
-			if ch == '\n' {
-				line++
-			}
-			i++
+	if ch == ' ' || ch == '\t' || ch == '\r' {
+		l.pos++
+		return true
+	}
+	if ch == '/' && l.pos+1 < len(l.src) {
+		if l.src[l.pos+1] == '/' {
+			l.skipLineComment()
+			return true
+		}
+		if l.src[l.pos+1] == '*' {
+			l.skipBlockComment()
+			return true
 		}
 	}
+	return false
+}
 
-	for i < n {
-		ch := src[i]
-		if ch == '\n' {
-			line++
-			i++
-			continue
+func (l *tsLexer) readLiteralOrWord(ch byte) bool {
+	switch {
+	case ch == '/' && l.canStartRegex():
+		l.readRegex()
+	case ch == '\'' || ch == '"':
+		l.readString(ch)
+	case ch == '`':
+		l.out = append(l.out, tsTok{kind: tsStr, line: l.line})
+		l.pos++
+		l.skipTemplateBody()
+	case isTSIdentStart(ch):
+		l.readWhile(tsWord, isTSIdentPart)
+	case ch >= '0' && ch <= '9':
+		l.readWhile(tsNum, isTSNumChar)
+	default:
+		return false
+	}
+	return true
+}
+
+func (l *tsLexer) canStartRegex() bool {
+	if l.pos+1 < len(l.src) && l.src[l.pos+1] == '>' {
+		return false
+	}
+	if len(l.out) == 0 {
+		return true
+	}
+	prev := l.out[len(l.out)-1]
+	if prev.kind == tsWord {
+		switch prev.val {
+		case "return", "throw", "case", "typeof", "void", "delete", "in", "of", "else", "do", "yield", "await":
+			return true
 		}
-		if ch == ' ' || ch == '\t' || ch == '\r' {
-			i++
-			continue
+		return false
+	}
+	if prev.kind == tsStr || prev.kind == tsNum {
+		return false
+	}
+	switch prev.val {
+	case ")", "]", "}", "++", "--", "<", ">":
+		return false
+	}
+	return true
+}
+
+func (l *tsLexer) skipLineComment() {
+	l.pos += 2
+	for l.pos < len(l.src) && l.src[l.pos] != '\n' {
+		l.pos++
+	}
+}
+
+func (l *tsLexer) skipBlockComment() {
+	l.pos += 2
+	for l.pos+1 < len(l.src) && !(l.src[l.pos] == '*' && l.src[l.pos+1] == '/') {
+		if l.src[l.pos] == '\n' {
+			l.line++
 		}
-		if ch == '/' && i+1 < n && src[i+1] == '/' {
-			i += 2
-			for i < n && src[i] != '\n' {
-				i++
+		l.pos++
+	}
+	if l.pos+1 < len(l.src) {
+		l.pos += 2
+		return
+	}
+	if l.pos < len(l.src) && l.src[l.pos] == '\n' {
+		l.line++
+	}
+	l.pos = len(l.src)
+}
+
+func (l *tsLexer) skipTemplateBody() {
+	n := len(l.src)
+	for l.pos < n {
+		ch := l.src[l.pos]
+		if ch == '\\' && l.pos+1 < n {
+			if l.src[l.pos+1] == '\n' {
+				l.line++
 			}
-			continue
-		}
-		if ch == '/' && i+1 < n && src[i+1] == '*' {
-			i += 2
-			for i+1 < n && !(src[i] == '*' && src[i+1] == '/') {
-				if src[i] == '\n' {
-					line++
-				}
-				i++
-			}
-			if i+1 < n {
-				i += 2
-			}
-			continue
-		}
-		if ch == '/' && canStartRegex() {
-			i++
-			inClass := false
-			for i < n && src[i] != '\n' {
-				if src[i] == '\\' && i+1 < n {
-					i += 2
-					continue
-				}
-				if src[i] == '[' {
-					inClass = true
-				} else if src[i] == ']' {
-					inClass = false
-				} else if src[i] == '/' && !inClass {
-					i++
-					for i < n && ((src[i] >= 'a' && src[i] <= 'z') || (src[i] >= 'A' && src[i] <= 'Z')) {
-						i++
-					}
-					break
-				}
-				i++
-			}
-			out = append(out, tsTok{kind: tsStr, val: "", line: line})
-			continue
-		}
-		if ch == '\'' || ch == '"' {
-			q := ch
-			startLine := line
-			i++
-			start := i
-			for i < n && src[i] != '\n' {
-				if src[i] == '\\' && i+1 < n {
-					i += 2
-					continue
-				}
-				if src[i] == q {
-					val := src[start:i]
-					i++
-					out = append(out, tsTok{kind: tsStr, val: val, line: startLine})
-					break
-				}
-				i++
-			}
+			l.pos += 2
 			continue
 		}
 		if ch == '`' {
-			startLine := line
-			i++
-			out = append(out, tsTok{kind: tsStr, val: "", line: startLine})
-			skipTemplateBody()
-			continue
+			l.pos++
+			return
 		}
-		if isIdentChar(ch) {
-			start := i
-			i++
-			for i < n && (isIdentChar(src[i]) || (src[i] >= '0' && src[i] <= '9')) {
-				i++
-			}
-			out = append(out, tsTok{kind: tsWord, val: src[start:i], line: line})
-			continue
+		if ch == '$' && l.pos+1 < n && l.src[l.pos+1] == '{' {
+			l.pos += 2
+			l.tplStack = append(l.tplStack, l.braceDepth)
+			l.braceDepth++
+			return
 		}
-		if ch >= '0' && ch <= '9' {
-			i++
-			for i < n && ((src[i] >= '0' && src[i] <= '9') || src[i] == '_' || src[i] == '.' || src[i] == 'x' || src[i] == 'e') {
-				i++
-			}
-			out = append(out, tsTok{kind: tsStr, val: "", line: line})
-			continue
+		if ch == '\n' {
+			l.line++
 		}
-		if ch == '=' && i+1 < n && src[i+1] == '>' {
-			out = append(out, tsTok{kind: tsSym, val: "=>", line: line})
-			i += 2
-			continue
-		}
-		if ch == '{' {
-			braceDepth++
-			out = append(out, tsTok{kind: tsSym, val: "{", line: line})
-			i++
-			continue
-		}
-		if ch == '}' {
-			if braceDepth > 0 {
-				braceDepth--
-			}
-			if len(tplStack) > 0 && braceDepth == tplStack[len(tplStack)-1] {
-				tplStack = tplStack[:len(tplStack)-1]
-				i++
-				skipTemplateBody()
-				continue
-			}
-			out = append(out, tsTok{kind: tsSym, val: "}", line: line})
-			i++
-			continue
-		}
-		out = append(out, tsTok{kind: tsSym, val: string(ch), line: line})
-		i++
+		l.pos++
 	}
-	return out
+}
+
+func (l *tsLexer) readRegex() {
+	l.pos++
+	inClass := false
+	n := len(l.src)
+	for l.pos < n && l.src[l.pos] != '\n' {
+		ch := l.src[l.pos]
+		if ch == '\\' && l.pos+1 < n {
+			if l.src[l.pos+1] == '\n' {
+				l.line++
+			}
+			l.pos += 2
+			continue
+		}
+		if ch == '[' {
+			inClass = true
+		} else if ch == ']' {
+			inClass = false
+		} else if ch == '/' && !inClass {
+			l.pos++
+			for l.pos < n && isASCIIAlpha(l.src[l.pos]) {
+				l.pos++
+			}
+			break
+		}
+		l.pos++
+	}
+	l.out = append(l.out, tsTok{kind: tsStr, line: l.line})
+}
+
+func (l *tsLexer) readString(quote byte) {
+	startLine := l.line
+	l.pos++
+	start := l.pos
+	n := len(l.src)
+	for l.pos < n && l.src[l.pos] != '\n' {
+		if l.src[l.pos] == '\\' && l.pos+1 < n {
+			if l.src[l.pos+1] == '\n' {
+				l.line++
+			}
+			l.pos += 2
+			continue
+		}
+		if l.src[l.pos] == quote {
+			val := l.src[start:l.pos]
+			l.pos++
+			l.out = append(l.out, tsTok{kind: tsStr, val: val, line: startLine})
+			return
+		}
+		l.pos++
+	}
+}
+
+func (l *tsLexer) readWhile(kind tsTokKind, match func(byte) bool) {
+	start := l.pos
+	l.pos++
+	for l.pos < len(l.src) && match(l.src[l.pos]) {
+		l.pos++
+	}
+	l.out = append(l.out, tsTok{kind: kind, val: l.src[start:l.pos], line: l.line})
+}
+
+func (l *tsLexer) readMultiOp() bool {
+	rem := l.src[l.pos:]
+	if len(rem) >= 3 {
+		switch rem[:3] {
+		case "===", "!==":
+			l.out = append(l.out, tsTok{kind: tsSym, val: rem[:3], line: l.line})
+			l.pos += 3
+			return true
+		}
+	}
+	if len(rem) >= 2 {
+		switch rem[:2] {
+		case "&&", "||", "??", "=>", "<=", ">=", "==", "!=", "++", "--":
+			l.out = append(l.out, tsTok{kind: tsSym, val: rem[:2], line: l.line})
+			l.pos += 2
+			return true
+		}
+	}
+	return false
+}
+
+func (l *tsLexer) readSymbol(ch byte) {
+	if ch == '{' {
+		l.braceDepth++
+		l.out = append(l.out, tsTok{kind: tsSym, val: "{", line: l.line})
+		l.pos++
+		return
+	}
+	if ch == '}' {
+		if l.braceDepth > 0 {
+			l.braceDepth--
+		}
+		if len(l.tplStack) > 0 && l.braceDepth == l.tplStack[len(l.tplStack)-1] {
+			l.tplStack = l.tplStack[:len(l.tplStack)-1]
+			l.out = append(l.out, tsTok{kind: tsStr, line: l.line})
+			l.pos++
+			l.skipTemplateBody()
+			return
+		}
+		l.out = append(l.out, tsTok{kind: tsSym, val: "}", line: l.line})
+		l.pos++
+		return
+	}
+	l.out = append(l.out, tsTok{kind: tsSym, val: string(ch), line: l.line})
+	l.pos++
+}
+
+func isTSIdentStart(ch byte) bool {
+	return isIdentChar(ch) || ch == '$'
+}
+
+func isTSIdentPart(ch byte) bool {
+	return isIdentChar(ch) || ch == '$' || (ch >= '0' && ch <= '9')
+}
+
+func isASCIIAlpha(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+}
+
+func isTSNumChar(ch byte) bool {
+	switch ch {
+	case '_', '.', 'x', 'X', 'b', 'B', 'o', 'O', 'e', 'E', 'n':
+		return true
+	}
+	return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
 }

@@ -1,0 +1,171 @@
+rules:
+  - id: file-hygiene
+    scope: universal
+    default_mode: error
+    contract: true
+    summary: Junk-drawer filenames and mixed directory naming styles
+  - id: code-golf
+    scope: universal
+    default_mode: error
+    contract: true
+    summary: Vowelless short names, semicolon packing, inline ternary hacks
+  - id: func-complexity
+    scope: universal
+    default_mode: warn
+    contract: true
+    summary: Production function cognitive complexity above cap
+  - id: func-params
+    scope: universal
+    default_mode: warn
+    contract: true
+    summary: Production function parameter count above cap
+  - id: func-tail
+    scope: universal
+    default_mode: warn
+    contract: true
+    summary: Oversized new or growing production functions and p95/p99 length tail
+  - id: ast-clone
+    scope: universal
+    default_mode: warn
+    contract: true
+    summary: Structurally identical code blocks across or within files
+  - id: silent-catch
+    scope: universal
+    default_mode: warn
+    contract: true
+    summary: Empty error handlers or silent error discarding
+  - id: suppress-growth
+    scope: universal
+    default_mode: warn
+    contract: true
+    summary: New linter or typechecker suppression directives
+
+  - id: near-duplicate
+    scope: universal
+    default_mode: warn
+    summary: Near-duplicate production files by normalized lines
+  - id: churn-hotspot
+    scope: universal
+    default_mode: warn
+    summary: Frequently churned complex or large files
+  - id: temp-spike
+    scope: universal
+    default_mode: warn
+    summary: Sudden recent commit spike on an existing file
+  - id: temporal-coupling
+    scope: universal
+    default_mode: warn
+    summary: Files co-changing frequently without a code edge
+  - id: ref-drop
+    scope: universal
+    default_mode: warn
+    summary: Existing file or type with sharply dropped inbound references
+  - id: ref-explosion
+    scope: universal
+    default_mode: warn
+    summary: Brand-new file or type with high inbound fan-in
+
+  - id: forbidden-suffix
+    scope: go
+    default_mode: error
+    summary: Forbidden type suffixes and JSON struct field suffixes
+  - id: test-name
+    scope: go
+    default_mode: warn
+    summary: Overlong or prose-sentence Test* names
+  - id: telescoping-wrapper
+    scope: go
+    default_mode: error
+    summary: With* wrapper functions delegating directly to a base function
+  - id: pkg-hub
+    scope: go
+    default_mode: warn
+    summary: Internal package with both high fan-in and fan-out
+  - id: pkg-island
+    scope: go
+    default_mode: warn
+    summary: Package with disconnected production file components
+  - id: file-import-weight
+    scope: go
+    default_mode: warn
+    summary: Production file using too many distinct imported symbols
+
+  - id: tsx-components-per-file
+    scope: ts
+    default_mode: warn
+    summary: More than one JSX component declared in a single TSX file
+  - id: tsx-component-loc
+    scope: ts
+    default_mode: warn
+    summary: Oversized JSX component function
+  - id: tsx-mixed-logic
+    scope: ts
+    default_mode: warn
+    summary: Pure utility or parser functions mixed into a TSX component file
+  - id: ts-callback-depth
+    scope: ts
+    default_mode: warn
+    summary: Deeply nested callbacks, closures, or inline handlers
+  - id: tsx-hook-sprawl
+    scope: ts
+    default_mode: warn
+    summary: Too many state or effect hooks in one component
+  - id: ts-any-leak
+    scope: ts
+    default_mode: warn
+    summary: Explicit any or as any escape hatches
+  - id: ts-export-sprawl
+    scope: ts
+    default_mode: warn
+    summary: Single TS module exporting too many symbols
+
+  - id: py-nested-def
+    scope: py
+    default_mode: warn
+    summary: Nested function definitions inside a function body
+  - id: py-monkey-patch
+    scope: py
+    default_mode: warn
+    summary: Runtime monkey-patching of private attributes or MethodType binding
+  - id: py-inline-import
+    scope: py
+    default_mode: warn
+    summary: Import statements nested inside function bodies
+  - id: py-kwargs-soup
+    scope: py
+    default_mode: warn
+    summary: Untyped *args/**kwargs passthrough or kwargs dict unpacking
+  - id: py-broad-except
+    scope: py
+    default_mode: warn
+    summary: Bare except or broad except Exception handlers
+  - id: py-top-level-sprawl
+    scope: py
+    default_mode: warn
+    summary: Too many executable top-level statements outside functions
+
+junk_stems:
+  - util
+  - utils
+  - helper
+  - helpers
+  - common
+  - misc
+  - ops
+  - types
+
+suppress_markers:
+  go:
+    - "//nolint"
+    - "//lint:ignore"
+  ts:
+    - "eslint-disable"
+    - "@ts-ignore"
+    - "@ts-expect-error"
+    - "@ts-nocheck"
+    - "biome-ignore"
+  py:
+    - "# noqa"
+    - "# type: ignore"
+    - "# pylint: disable"
+    - "# pyright: ignore"
