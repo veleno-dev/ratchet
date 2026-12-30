@@ -142,8 +142,8 @@ func evalTempSpikes(
 		recentTouches := hist.RecentTouches[filePath]
 		if priorTouches <= 1 && recentTouches >= quality.TempSpikeMinRecent {
 			emit.add("temp-spike", filePath, filePath, 0,
-				fmt.Sprintf("%s spiked %d -> %d commits in last %d merges", filePath, priorTouches, recentTouches, quality.TempSpikeRecent),
-				fmt.Sprintf("Touched in %d of the last %d merges. If the commits belong to one feature, ignore. If unrelated changes keep landing here, name what they share.", recentTouches, quality.TempSpikeRecent),
+				fmt.Sprintf("%s spiked %d -> %d commits in last %d commits", filePath, priorTouches, recentTouches, quality.TempSpikeRecent),
+				fmt.Sprintf("%d commits touched this file within the last %d (uncommitted work counts as one more). If they belong to one feature, ignore. If unrelated changes keep landing here, name what they share.", recentTouches, quality.TempSpikeRecent),
 				priorTouches, recentTouches)
 		}
 	}
