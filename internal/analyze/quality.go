@@ -273,7 +273,7 @@ func evalTestName(fm model.FuncMetric, q config.Quality) (model.QualityFinding, 
 		reasons = append(reasons, fmt.Sprintf("%d chars (max %d)", len(fm.Name), q.MaxTestChars))
 	}
 	if q.MaxTestWords > 0 && len(words) > q.MaxTestWords {
-		reasons = append(reasons, fmt.Sprintf("%d words (max %d)", len(words), q.MaxTestWords))
+		reasons = append(reasons, fmt.Sprintf("%d words after Test (max %d)", len(words), q.MaxTestWords))
 	}
 	if q.MaxTestRunWords > 0 && maxRun > q.MaxTestRunWords {
 		reasons = append(reasons, fmt.Sprintf("%d-word run (max %d)", maxRun, q.MaxTestRunWords))
