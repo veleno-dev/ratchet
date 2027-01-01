@@ -230,13 +230,21 @@ func applyBless(viols []model.Violation, dir, headRef string, cfg config.Config)
 	}), nil
 }
 
-func Diff(out io.Writer, opts DiffOpts) (int, error) {
+type DiffResult struct {
+	BaseRef    string            `json:"base_ref"`
+	HeadRef    string            `json:"head_ref"`
+	BaseReport model.Report      `json:"base_report"`
+	HeadReport model.Report      `json:"head_report"`
+	Violations []model.Violation `json:"violations"`
+}
+
+func EvalDiff(opts DiffOpts) (DiffResult, error) {
 	if opts.Base == "" {
-		return 2, fmt.Errorf("diff: --base is required")
+		return DiffResult{}, fmt.Errorf("diff: --base is required")
 	}
 	cfg, err := config.Load(opts.Dir, opts.Config)
 	if err != nil {
-		return 2, err
+		return DiffResult{}, err
 	}
 	for _, prefix := range strings.Split(opts.FreezeCSV, ",") {
 		if prefix = strings.TrimSpace(prefix); prefix != "" {
@@ -245,11 +253,11 @@ func Diff(out io.Writer, opts DiffOpts) (int, error) {
 	}
 	baseFiles, err := source.LoadGitRef(opts.Dir, opts.Base, cfg.Exclude)
 	if err != nil {
-		return 2, fmt.Errorf("load base: %w", err)
+		return DiffResult{}, fmt.Errorf("load base: %w", err)
 	}
 	headFiles, err := loadSourceFiles(opts.Dir, opts.Head, cfg.Exclude)
 	if err != nil {
-		return 2, fmt.Errorf("load head: %w", err)
+		return DiffResult{}, fmt.Errorf("load head: %w", err)
 	}
 	baseRep := analyze.Analyze(baseFiles, cfg)
 	headRep := analyze.Analyze(headFiles, cfg)
@@ -262,33 +270,47 @@ func Diff(out io.Writer, opts DiffOpts) (int, error) {
 		cfg:     cfg,
 	})
 	if err != nil {
-		return 2, err
+		return DiffResult{}, err
 	}
 	contractViols, err := evaluateContractsAndDigest(opts, cfg)
 	if err != nil {
-		return 2, err
+		return DiffResult{}, err
 	}
 	viols = append(viols, contractViols...)
 	viols, err = applyBless(viols, opts.Dir, opts.Head, cfg)
 	if err != nil {
-		return 2, err
+		return DiffResult{}, err
 	}
 	headLabel := opts.Head
 	if headLabel == "" {
 		headLabel = "WORKTREE"
 	}
-	if err := render.Diff(out, render.DiffInput{
-		Format:     opts.Format,
+	return DiffResult{
 		BaseRef:    opts.Base,
 		HeadRef:    headLabel,
 		BaseReport: baseRep,
 		HeadReport: headRep,
 		Violations: viols,
+	}, nil
+}
+
+func Diff(out io.Writer, opts DiffOpts) (int, error) {
+	result, err := EvalDiff(opts)
+	if err != nil {
+		return 2, err
+	}
+	if err := render.Diff(out, render.DiffInput{
+		Format:     opts.Format,
+		BaseRef:    result.BaseRef,
+		HeadRef:    result.HeadRef,
+		BaseReport: result.BaseReport,
+		HeadReport: result.HeadReport,
+		Violations: result.Violations,
 		FailOnWarn: opts.FailOnWarn,
 	}); err != nil {
 		return 2, err
 	}
-	if model.ShouldFail(viols, opts.FailOnWarn) {
+	if model.ShouldFail(result.Violations, opts.FailOnWarn) {
 		return 1, nil
 	}
 	return 0, nil

@@ -9,22 +9,25 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/veleno-dev/ratchet/internal/analyze"
-	"github.com/veleno-dev/ratchet/internal/config"
 	"github.com/veleno-dev/ratchet/internal/model"
 	"github.com/veleno-dev/ratchet/internal/render"
 	"github.com/veleno-dev/ratchet/internal/run"
-	"github.com/veleno-dev/ratchet/internal/source"
+	"github.com/veleno-dev/ratchet/internal/ui"
 )
 
-const version = "0.9.0"
+const version = "0.11.0"
 
 func main() {
 	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+		if ui.IsInteractive() {
+			os.Exit(cmdUI(nil))
+		}
+		usage(os.Stdout)
+		return
 	}
 	switch os.Args[1] {
+	case "ui", "serve":
+		os.Exit(cmdUI(os.Args[2:]))
 	case "scan":
 		os.Exit(cmdScan(os.Args[2:]))
 	case "diff":
@@ -40,25 +43,37 @@ func main() {
 	case "version", "-v", "--version":
 		fmt.Println("ratchet " + version)
 	case "-h", "--help", "help":
-		usage()
+		usage(os.Stdout)
 	default:
-		fmt.Fprintf(os.Stderr, "ratchet: unknown command %q\n", os.Args[1])
-		usage()
+		if info, err := os.Stat(os.Args[1]); err == nil && info.IsDir() && ui.IsInteractive() {
+			os.Exit(cmdUI(os.Args[1:]))
+		}
+		fmt.Fprintf(os.Stderr, "ratchet: unknown command %q\n\n", os.Args[1])
+		usage(os.Stderr)
 		os.Exit(2)
 	}
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, `ratchet — architectural bloat ratchet for Go, TypeScript, and Python
+func usage(w io.Writer) {
+	fmt.Fprintf(w, `ratchet %s — architectural bloat ratchet for Go, TypeScript, and Python
 
-Usage:
-  ratchet scan   [--ref <ref>] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
-  ratchet diff   --base <ref> [--head <ref>] [--freeze csv] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
-  ratchet window [--ref <ref>] [--base <ref> [--head <ref>]] [--commits N] [--since D] [--config <path>] [--format text|json|agent|github] [--fail-on-warn] [dir]
-  ratchet replay [--ref <ref>] [--step N] [--limit N] [--check window] [--commits N] [--since D] [--ma N] [--name <label>] [--config <path>] [--format text|json|html] [dir]
-  ratchet chart  [--out <file>] <replay1.json> [replay2.json ...]
-  ratchet digest [--write <file>] [--check <file>] [--config <path>] [dir]
-  ratchet version`)
+Interactive inspector:
+  ratchet [dir]                 Open local web UI in your browser
+  ratchet ui [dir]              Open web UI (--addr 127.0.0.1:0, --no-open)
+
+Checks (CLI / CI):
+  ratchet scan [dir]            Snapshot audit of files, complexity, and structural debt
+  ratchet diff --base <ref>     PR gate: fail only on regressions introduced since base
+  ratchet window [dir]          Sliding-window bloat watchdog (--commits 15 | --since 14d)
+
+History & contracts:
+  ratchet replay [dir]          Sample git history for velocity, deletion %%, and trends
+  ratchet chart <a.json ...>    Compare replay JSON files in a standalone HTML chart
+  ratchet digest [dir]          Print, --write, or --check AGENTS.md contract block
+  ratchet version               Print ratchet version
+
+Run "ratchet <command> -h" for flags and output formats (text, json, agent, github).
+`, version)
 }
 
 func targetDir(fs *flag.FlagSet) string {
@@ -68,16 +83,27 @@ func targetDir(fs *flag.FlagSet) string {
 	return "."
 }
 
-func loadFiles(dir, ref string, excludes []string) ([]model.SourceFile, error) {
-	if ref != "" {
-		return source.LoadGitRef(dir, ref, excludes)
-	}
-	return source.LoadDir(dir, excludes)
-}
-
 func die(err error) int {
 	fmt.Fprintln(os.Stderr, "ratchet:", err)
 	return 2
+}
+
+func cmdUI(args []string) int {
+	fs := flag.NewFlagSet("ui", flag.ExitOnError)
+	addr := fs.String("addr", "127.0.0.1:0", "listen address (default: random localhost port)")
+	noOpen := fs.Bool("no-open", false, "do not open the browser automatically")
+	cfgPath := fs.String("config", "", "path to ratchet.yaml")
+	fs.Parse(args)
+	if err := ui.Serve(ui.Options{
+		Dir:        targetDir(fs),
+		ConfigPath: *cfgPath,
+		Addr:       *addr,
+		NoOpen:     *noOpen,
+		Version:    version,
+	}); err != nil {
+		return die(err)
+	}
+	return 0
 }
 
 func cmdScan(args []string) int {
@@ -87,32 +113,25 @@ func cmdScan(args []string) int {
 	format := fs.String("format", "text", "output format: text, json, agent, or github")
 	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
 	fs.Parse(args)
-	dir := targetDir(fs)
-	cfg, err := config.Load(dir, *cfgPath)
+	scanRes, err := run.EvalScan(run.ScanOpts{
+		Dir:    targetDir(fs),
+		Ref:    *ref,
+		Config: *cfgPath,
+	})
 	if err != nil {
 		return die(err)
-	}
-	files, err := loadFiles(dir, *ref, cfg.Exclude)
-	if err != nil {
-		return die(err)
-	}
-	rep := analyze.Analyze(files, cfg)
-	viols := analyze.ScanViolations(rep, cfg)
-	label := dir
-	if *ref != "" {
-		label = dir + "@" + *ref
 	}
 	if err := render.Scan(os.Stdout, render.ScanInput{
 		Format:     *format,
-		Label:      label,
-		Report:     rep,
-		Violations: viols,
-		Config:     cfg,
+		Label:      scanRes.Label,
+		Report:     scanRes.Report,
+		Violations: scanRes.Violations,
+		Config:     scanRes.Config,
 		FailOnWarn: *failOnWarn,
 	}); err != nil {
 		return die(err)
 	}
-	if model.ShouldFail(viols, *failOnWarn) {
+	if model.ShouldFail(scanRes.Violations, *failOnWarn) {
 		return 1
 	}
 	return 0

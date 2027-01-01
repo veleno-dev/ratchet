@@ -3,7 +3,6 @@ package run
 import (
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,6 +12,46 @@ import (
 	"github.com/veleno-dev/ratchet/internal/render"
 	"github.com/veleno-dev/ratchet/internal/source"
 )
+
+type ScanOpts struct {
+	Dir    string
+	Ref    string
+	Config string
+}
+
+type ScanResult struct {
+	Label      string
+	Config     config.Config
+	Report     model.Report
+	Violations []model.Violation
+}
+
+func EvalScan(opts ScanOpts) (ScanResult, error) {
+	dir := opts.Dir
+	if dir == "" {
+		dir = "."
+	}
+	cfg, err := config.Load(dir, opts.Config)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	files, err := loadSourceFiles(dir, opts.Ref, cfg.Exclude)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	rep := analyze.Analyze(files, cfg)
+	viols := analyze.ScanViolations(rep, cfg)
+	label := dir
+	if opts.Ref != "" {
+		label = dir + "@" + opts.Ref
+	}
+	return ScanResult{
+		Label:      label,
+		Config:     cfg,
+		Report:     rep,
+		Violations: viols,
+	}, nil
+}
 
 type WindowOpts struct {
 	Dir        string
@@ -24,20 +63,6 @@ type WindowOpts struct {
 	Config     string
 	Format     string
 	FailOnWarn bool
-}
-
-type ReplayOpts struct {
-	Dir     string
-	Ref     string
-	Step    int
-	Limit   int
-	Check   string
-	Commits int
-	Since   string
-	Config  string
-	Format  string
-	MA      int
-	Name    string
 }
 
 func resolveWindow(cliCommits int, cliSince string, cfg config.Config) (commits int, since time.Duration, sinceLabel string, err error) {
@@ -74,37 +99,41 @@ func shortSHA(sha string) string {
 	return sha[:min(7, len(sha))]
 }
 
-func Window(out io.Writer, opts WindowOpts) (int, error) {
+func EvalWindow(opts WindowOpts) (analyze.WindowReport, bool, error) {
 	cfg, err := config.Load(opts.Dir, opts.Config)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, false, err
 	}
 	commits, since, sinceLabel, err := resolveWindow(opts.Commits, opts.Since, cfg)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, false, err
 	}
 	if opts.Base != "" {
-		return windowPR(out, opts, cfg, windowSpec{commits: commits, since: since, label: sinceLabel})
+		wrep, err := evalWindowPR(opts, cfg, windowSpec{commits: commits, since: since, label: sinceLabel})
+		return wrep, true, err
 	}
-	baseSHA, headSHA, count, err := source.WindowSpan(opts.Dir, opts.Ref, commits, since)
+	ref := opts.Ref
+	if ref == "" {
+		ref = "HEAD"
+	}
+	baseSHA, headSHA, count, err := source.WindowSpan(opts.Dir, ref, commits, since)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, false, err
 	}
 	if count < 1 || baseSHA == "" || headSHA == "" {
-		fmt.Fprintln(out, "PASS: fewer than 2 commits in history")
-		return 0, nil
+		return analyze.WindowReport{}, false, nil
 	}
 	baseFiles, err := source.LoadGitRef(opts.Dir, baseSHA, cfg.Exclude)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, false, err
 	}
 	headFiles, err := source.LoadGitRef(opts.Dir, headSHA, cfg.Exclude)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, false, err
 	}
 	gitStats, err := source.WindowNumstat(opts.Dir, baseSHA, headSHA, cfg.Exclude)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, false, err
 	}
 	headRep := analyze.Analyze(headFiles, cfg)
 	wrep := analyze.EvaluateWindow(
@@ -124,9 +153,21 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 	)
 	histViols, err := evaluateHistory(historyEvalOpts{dir: opts.Dir, ref: headSHA, headRep: headRep, cfg: cfg})
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, false, err
 	}
 	wrep.Violations = append(wrep.Violations, histViols...)
+	return wrep, true, nil
+}
+
+func Window(out io.Writer, opts WindowOpts) (int, error) {
+	wrep, ok, err := EvalWindow(opts)
+	if err != nil {
+		return 2, err
+	}
+	if !ok {
+		fmt.Fprintln(out, "PASS: fewer than 2 commits in history")
+		return 0, nil
+	}
 	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
 		return 2, err
 	}
@@ -153,13 +194,13 @@ func mergeGrowthCounts(base map[string]int, grown map[string]bool) map[string]in
 	return merged
 }
 
-func windowPR(out io.Writer, opts WindowOpts, cfg config.Config, spec windowSpec) (int, error) {
+func evalWindowPR(opts WindowOpts, cfg config.Config, spec windowSpec) (analyze.WindowReport, error) {
 	winBaseSHA, baseRefSHA, count, err := source.WindowSpan(opts.Dir, opts.Base, spec.commits, spec.since)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, err
 	}
 	if baseRefSHA == "" {
-		return 2, fmt.Errorf("window: base ref %q resolved to empty history", opts.Base)
+		return analyze.WindowReport{}, fmt.Errorf("window: base ref %q resolved to empty history", opts.Base)
 	}
 	singleCommitBase := count < 1 || winBaseSHA == ""
 	if singleCommitBase {
@@ -168,18 +209,18 @@ func windowPR(out io.Writer, opts WindowOpts, cfg config.Config, spec windowSpec
 	}
 	winBaseFiles, err := source.LoadGitRef(opts.Dir, winBaseSHA, cfg.Exclude)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, err
 	}
 	baseRefFiles := winBaseFiles
 	if !singleCommitBase {
 		baseRefFiles, err = source.LoadGitRef(opts.Dir, baseRefSHA, cfg.Exclude)
 		if err != nil {
-			return 2, err
+			return analyze.WindowReport{}, err
 		}
 	}
 	headFiles, err := loadSourceFiles(opts.Dir, opts.Head, cfg.Exclude)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, err
 	}
 	headLabel := opts.Head
 	if headLabel == "" {
@@ -189,12 +230,12 @@ func windowPR(out io.Writer, opts WindowOpts, cfg config.Config, spec windowSpec
 	if !singleCommitBase {
 		gitStats, err = source.WindowNumstat(opts.Dir, winBaseSHA, baseRefSHA, cfg.Exclude)
 		if err != nil {
-			return 2, err
+			return analyze.WindowReport{}, err
 		}
 	}
 	prAdded, prDeleted, grownFiles, err := source.DiffWorktreeNumstat(opts.Dir, opts.Base, opts.Head, cfg.Exclude)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, err
 	}
 	headGrowth := mergeGrowthCounts(gitStats.FileGrowthCommits, grownFiles)
 	winBaseRep := analyze.Analyze(winBaseFiles, cfg)
@@ -229,180 +270,12 @@ func windowPR(out io.Writer, opts WindowOpts, cfg config.Config, spec windowSpec
 		headRep:    headRep,
 		cfg:        cfg,
 	}); err != nil {
-		return 2, err
+		return analyze.WindowReport{}, err
 	}
 	wrep, _ := analyze.GateWindowPR(baseWin, headWin, prAdded, prDeleted)
 	wrep.Violations, err = applyBless(wrep.Violations, opts.Dir, opts.Head, cfg)
 	if err != nil {
-		return 2, err
+		return analyze.WindowReport{}, err
 	}
-	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
-		return 2, err
-	}
-	if model.ShouldFail(wrep.Violations, opts.FailOnWarn) {
-		return 1, nil
-	}
-	return 0, nil
-}
-
-func Replay(out io.Writer, opts ReplayOpts) (int, error) {
-	if opts.Check != "" && opts.Check != "window" {
-		return 2, fmt.Errorf("replay: unknown --check %q (expected window)", opts.Check)
-	}
-	step := opts.Step
-	if step < 1 {
-		step = 1
-	}
-	cfg, err := config.Load(opts.Dir, opts.Config)
-	if err != nil {
-		return 2, err
-	}
-	var winCommits int
-	var winSince time.Duration
-	var winSinceLabel string
-	if opts.Check == "window" {
-		winCommits, winSince, winSinceLabel, err = resolveWindow(opts.Commits, opts.Since, cfg)
-		if err != nil {
-			return 2, err
-		}
-	}
-	// Limit <= 0 means full history.
-	commits, err := source.CommitList(opts.Dir, opts.Ref, opts.Limit)
-	if err != nil {
-		return 2, err
-	}
-
-	var cache map[string]model.Report
-	if opts.Check != "" {
-		cache = map[string]model.Report{}
-	}
-	analyzeSHA := func(sha string) (model.Report, error) {
-		if cache != nil {
-			if rep, ok := cache[sha]; ok {
-				return rep, nil
-			}
-		}
-		files, err := source.LoadGitRef(opts.Dir, sha, cfg.Exclude)
-		if err != nil {
-			return model.Report{}, err
-		}
-		rep := analyze.Analyze(files, cfg)
-		if cache != nil {
-			cache[sha] = rep
-		}
-		return rep, nil
-	}
-
-	repoName := strings.TrimSpace(opts.Name)
-	if repoName == "" {
-		if abs, err := filepath.Abs(opts.Dir); err == nil {
-			repoName = filepath.Base(abs)
-		} else {
-			repoName = filepath.Base(opts.Dir)
-		}
-	}
-	res := render.ReplayResult{
-		Repo:  repoName,
-		Ref:   opts.Ref,
-		Check: opts.Check,
-	}
-	if opts.Check == "window" {
-		res.WindowRuleCounts = map[string]int{}
-	}
-	prevSHA := ""
-	for i, c := range commits {
-		if i != 0 && i != len(commits)-1 && i%step != 0 {
-			continue
-		}
-		rep, err := analyzeSHA(c.SHA)
-		if err != nil {
-			return 2, err
-		}
-		_, maxCmd := rep.MaxCmdBin()
-		pt := render.ReplayPoint{
-			Index: i + 1, Date: c.Date, Unix: c.Unix, SHA: shortSHA(c.SHA),
-			ProdLOC: rep.ProdLOC, Dirs: len(rep.AllDirs), MaxCmdLOC: maxCmd,
-			BigFiles: len(rep.BigFiles), GodTypes: len(rep.GodTypes),
-			TestOnly: len(rep.TestOnlyTypes), Parallels: len(rep.Parallels), Unwired: len(rep.UnwiredPkgs),
-		}
-		for _, fr := range cfg.Freeze {
-			pt.FrozenLOC += rep.PrefixLOC(fr.Path)
-		}
-		if prevSHA != "" {
-			if a, d, err := source.DiffNumstat(opts.Dir, prevSHA, c.SHA, cfg.Exclude); err == nil {
-				pt.Added, pt.Deleted = a, d
-				if a > 0 {
-					pt.DelPct = (d * 100) / a
-				}
-				res.TotalAdded += a
-				res.TotalDeleted += d
-			}
-		}
-		if opts.Check == "window" {
-			baseIdx, count := source.WindowBaseIndex(commits, i, winCommits, winSince)
-			if count < 1 {
-				pt.Status = "SKIP"
-			} else {
-				baseSHA, headSHA := commits[baseIdx].SHA, c.SHA
-				baseRep, err := analyzeSHA(baseSHA)
-				if err != nil {
-					return 2, err
-				}
-				gitStats, err := source.WindowNumstat(opts.Dir, baseSHA, headSHA, cfg.Exclude)
-				if err != nil {
-					return 2, err
-				}
-				wrep := analyze.EvaluateWindow(baseRep, rep, analyze.WindowStats{
-					BaseSHA:           shortSHA(baseSHA),
-					HeadSHA:           shortSHA(headSHA),
-					Commits:           count,
-					RequestedCommits:  winCommits,
-					Since:             winSinceLabel,
-					Added:             gitStats.Added,
-					Deleted:           gitStats.Deleted,
-					FileGrowthCommits: gitStats.FileGrowthCommits,
-				}, cfg)
-				pt.BaseSHA = shortSHA(baseSHA)
-				pt.WinCommits = count
-				if !model.ShouldFail(wrep.Violations, false) {
-					pt.Status = "PASS"
-				} else {
-					pt.Status = "ALERT"
-					pt.AlertRules = map[string]int{}
-					for _, v := range wrep.Violations {
-						pt.AlertRules[v.Rule]++
-						res.WindowRuleCounts[v.Rule]++
-					}
-					res.AlertCheckpoints++
-					if res.FirstAlert == nil {
-						rulesCopy := make(map[string]int, len(pt.AlertRules))
-						for k, v := range pt.AlertRules {
-							rulesCopy[k] = v
-						}
-						res.FirstAlert = &render.ReplayFirstAlert{
-							Index: pt.Index,
-							Date:  pt.Date,
-							SHA:   pt.SHA,
-							Rules: rulesCopy,
-						}
-					}
-				}
-			}
-		}
-		prevSHA = c.SHA
-		res.Points = append(res.Points, pt)
-	}
-	if res.TotalAdded > 0 {
-		res.TotalDelPct = (res.TotalDeleted * 100) / res.TotalAdded
-	}
-	if res.TotalAdded >= 10000 && res.TotalDelPct < 10 {
-		res.BloatAlert = true
-		res.AlertReason = fmt.Sprintf("sustained additive bloat: +%d / -%d prod LOC (%d%% deletion < 10%%)",
-			res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
-	}
-	render.ComputeReplayTrends(&res, opts.MA)
-	if err := render.Replay(out, opts.Format, res); err != nil {
-		return 2, err
-	}
-	return 0, nil
+	return wrep, nil
 }
