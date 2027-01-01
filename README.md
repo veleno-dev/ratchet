@@ -24,6 +24,10 @@ Runs `ratchet diff --base origin/${{ github.base_ref }} --format github` on pull
 ## Commands
 
 ```sh
+# Local interactive web UI (opens browser in interactive terminals; bare `ratchet` does the same)
+ratchet
+ratchet ui --addr 127.0.0.1:0 [dir]
+
 # PR CI gate — fails only on regressions against base ref
 # Formats: text (default), json, agent (actionable fix list), github (annotations + step summary)
 # Pass --fail-on-warn to exit 1 when warnings (e.g. quality rules in warn mode) are reported.
