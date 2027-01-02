@@ -67,7 +67,7 @@ History & contracts:
   ratchet digest [dir]          Print, --write, or --check AGENTS.md contract block
   ratchet version               Print ratchet version
 
-Run "ratchet <command> -h" for flags and output formats (text, pretty, plain, json, agent, github).
+Run "ratchet <command> -h" for flags and output formats (text, pretty, summary, plain, json, agent, github).
 `, version)
 }
 
@@ -101,34 +101,49 @@ func cmdUI(args []string) int {
 	return 0
 }
 
+type checkFlags struct {
+	cfgPath    *string
+	format     *string
+	failOnWarn *bool
+	summary    *bool
+}
+
+func registerCheckFlags(fs *flag.FlagSet) checkFlags {
+	return checkFlags{
+		cfgPath:    fs.String("config", "", "path to ratchet.yaml"),
+		format:     fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, summary, plain, json, agent, or github"),
+		failOnWarn: fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported"),
+		summary:    fs.Bool("summary", false, "compact per-rule summary scorecard"),
+	}
+}
+
+func (f checkFlags) resolvedFormat() string {
+	if *f.summary {
+		return "summary"
+	}
+	return *f.format
+}
+
 func cmdScan(args []string) int {
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	ref := fs.String("ref", "", "git ref to scan (default: working tree)")
-	cfgPath := fs.String("config", "", "path to ratchet.yaml")
-	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, agent, or github")
-	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
-	showAll := fs.Bool("all", false, "expand all grouped warnings in pretty terminal output")
+	cf := registerCheckFlags(fs)
 	fs.Parse(args)
-	scanRes, err := run.EvalScan(run.ScanOpts{
-		Dir:    targetDir(fs),
-		Ref:    *ref,
-		Config: *cfgPath,
-	})
+	scanRes, err := run.EvalScan(run.ScanOpts{Dir: targetDir(fs), Ref: *ref, Config: *cf.cfgPath})
 	if err != nil {
 		return die(err)
 	}
 	if err := render.Scan(os.Stdout, render.ScanInput{
-		Format:     *format,
+		Format:     cf.resolvedFormat(),
 		Label:      scanRes.Label,
 		Report:     scanRes.Report,
 		Violations: scanRes.Violations,
 		Config:     scanRes.Config,
-		FailOnWarn: *failOnWarn,
-		ShowAll:    *showAll,
+		FailOnWarn: *cf.failOnWarn,
 	}); err != nil {
 		return die(err)
 	}
-	if model.ShouldFail(scanRes.Violations, *failOnWarn) {
+	if model.ShouldFail(scanRes.Violations, *cf.failOnWarn) {
 		return 1
 	}
 	return 0
@@ -139,18 +154,16 @@ func cmdDiff(args []string) int {
 	baseRef := fs.String("base", "", "base git ref (required)")
 	headRef := fs.String("head", "", "head git ref (default: working tree)")
 	freezeCSV := fs.String("freeze", "", "extra comma-separated frozen path prefixes")
-	cfgPath := fs.String("config", "", "path to ratchet.yaml")
-	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, agent, or github")
-	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
+	cf := registerCheckFlags(fs)
 	fs.Parse(args)
 	code, err := run.Diff(os.Stdout, run.DiffOpts{
 		Dir:        targetDir(fs),
 		Base:       *baseRef,
 		Head:       *headRef,
 		FreezeCSV:  *freezeCSV,
-		Config:     *cfgPath,
-		Format:     *format,
-		FailOnWarn: *failOnWarn,
+		Config:     *cf.cfgPath,
+		Format:     cf.resolvedFormat(),
+		FailOnWarn: *cf.failOnWarn,
 	})
 	if err != nil {
 		return die(err)
@@ -165,9 +178,7 @@ func cmdWindow(args []string) int {
 	headRef := fs.String("head", "", "head git ref for PR gate mode (default: working tree)")
 	commitsN := fs.Int("commits", 0, "sliding window size in first-parent merges (default from config or 15)")
 	since := fs.String("since", "", "sliding window duration relative to ref (e.g. 14d, 2w, 72h)")
-	cfgPath := fs.String("config", "", "path to ratchet.yaml")
-	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, agent, or github")
-	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
+	cf := registerCheckFlags(fs)
 	fs.Parse(args)
 	code, err := run.Window(os.Stdout, run.WindowOpts{
 		Dir:        targetDir(fs),
@@ -176,9 +187,9 @@ func cmdWindow(args []string) int {
 		Head:       *headRef,
 		Commits:    *commitsN,
 		Since:      *since,
-		Config:     *cfgPath,
-		Format:     *format,
-		FailOnWarn: *failOnWarn,
+		Config:     *cf.cfgPath,
+		Format:     cf.resolvedFormat(),
+		FailOnWarn: *cf.failOnWarn,
 	})
 	if err != nil {
 		return die(err)

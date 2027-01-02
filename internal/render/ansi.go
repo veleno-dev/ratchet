@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	defaultPrettyWidth = 86
-	minPrettyWidth     = 64
-	maxPrettyWidth     = 90
+	defaultPrettyWidth = 92
+	minPrettyWidth     = 68
+	maxPrettyWidth     = 100
 )
 
 func isTTY(w io.Writer) bool {
@@ -86,16 +86,15 @@ type palette struct {
 
 func (p palette) wrap(code, text string) string { return StyleANSI(p.color, code, text) }
 
-func (p palette) bold(text string) string       { return p.wrap("1", text) }
-func (p palette) dim(text string) string        { return p.wrap("2", text) }
-func (p palette) red(text string) string        { return p.wrap("31", text) }
-func (p palette) green(text string) string      { return p.wrap("32", text) }
-func (p palette) yellow(text string) string     { return p.wrap("33", text) }
-func (p palette) cyan(text string) string       { return p.wrap("36", text) }
-func (p palette) boldRed(text string) string    { return p.wrap("1;31", text) }
-func (p palette) boldGreen(text string) string  { return p.wrap("1;32", text) }
-func (p palette) boldYellow(text string) string { return p.wrap("1;33", text) }
-func (p palette) boldCyan(text string) string   { return p.wrap("1;36", text) }
+func (p palette) bold(text string) string      { return p.wrap("1", text) }
+func (p palette) dim(text string) string       { return p.wrap("2", text) }
+func (p palette) red(text string) string       { return p.wrap("31", text) }
+func (p palette) green(text string) string     { return p.wrap("32", text) }
+func (p palette) yellow(text string) string    { return p.wrap("33", text) }
+func (p palette) cyan(text string) string      { return p.wrap("36", text) }
+func (p palette) boldRed(text string) string   { return p.wrap("1;31", text) }
+func (p palette) boldGreen(text string) string { return p.wrap("1;32", text) }
+func (p palette) boldCyan(text string) string  { return p.wrap("1;36", text) }
 
 func formatInt(n int) string {
 	negative := n < 0
@@ -148,21 +147,6 @@ func truncateRight(text string, maxWidth int) string {
 	}
 	runes := []rune(text)
 	return string(runes[:maxWidth-1]) + "…"
-}
-
-func trimPrefixPath(text string, maxWidth int) string {
-	if utf8.RuneCountInString(text) <= maxWidth || maxWidth <= 2 {
-		return text
-	}
-	parts := strings.Split(text, "/")
-	for i := 1; i < len(parts); i++ {
-		candidate := "…/" + strings.Join(parts[i:], "/")
-		if utf8.RuneCountInString(candidate) <= maxWidth {
-			return candidate
-		}
-	}
-	runes := []rune(text)
-	return "…" + string(runes[len(runes)-(maxWidth-1):])
 }
 
 func wrapText(text string, width int) []string {

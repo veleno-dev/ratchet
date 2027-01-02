@@ -79,7 +79,6 @@ type ScanInput struct {
 	Violations []model.Violation
 	Config     config.Config
 	FailOnWarn bool
-	ShowAll    bool
 }
 
 type DiffInput struct {
@@ -104,6 +103,8 @@ func Scan(w io.Writer, in ScanInput) error {
 	switch resolveFormat(w, format) {
 	case "pretty":
 		return renderScanPretty(w, in, prettyColor())
+	case "summary":
+		return renderSummary(w, viols, failOnWarn, UseColor(w), "")
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -237,6 +238,8 @@ func Diff(w io.Writer, in DiffInput) error {
 	switch resolveFormat(w, format) {
 	case "pretty":
 		return renderDiffPretty(w, in, prettyColor())
+	case "summary":
+		return renderSummary(w, viols, failOnWarn, UseColor(w), fmt.Sprintf("%s → %s", baseRef, headRef))
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -301,35 +304,45 @@ func Replay(w io.Writer, format string, res ReplayResult) error {
 	case "html":
 		return RenderReplayHTML(w, res)
 	}
-
 	if res.Check == "window" {
-		fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %7s %7s %7s %-6s %-8s %3s %s\n",
-			"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "VEL/C", "MA", "ACC", "STATUS", "BASE", "WIN", "ALERTS")
-		for i, p := range res.Points {
-			ad := "-"
-			if p.Added > 0 || p.Deleted > 0 {
-				ad = fmt.Sprintf("+%d/-%d (%d%%)", p.Added, p.Deleted, p.DelPct)
-			}
-			velS := "-"
-			maS := "-"
-			accS := "-"
-			if i > 0 {
-				velS = fmt.Sprintf("%.1f", p.VelPerCommit)
-				maS = fmt.Sprintf("%.1f", p.MAVel)
-			}
-			if i >= 2 {
-				accS = fmt.Sprintf("%+.1f", p.Accel)
-			}
-			base := p.BaseSHA
-			if base == "" {
-				base = "-"
-			}
-			fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %7s %7s %7s %-6s %-8s %3d %s\n",
-				p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, velS, maS, accS, p.Status, base, p.WinCommits, formatRuleCounts(p.AlertRules))
+		renderReplayPlainWindow(w, res)
+		return nil
+	}
+	renderReplayPlainTrend(w, res)
+	return nil
+}
+
+func renderReplayPlainWindow(w io.Writer, res ReplayResult) {
+	fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %7s %7s %7s %-6s %-8s %3s %s\n",
+		"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "VEL/C", "MA", "ACC", "STATUS", "BASE", "WIN", "ALERTS")
+	for i, p := range res.Points {
+		ad, velS, maS, accS := formatReplayMetrics(i, p, "-")
+		base := p.BaseSHA
+		if base == "" {
+			base = "-"
 		}
-		fmt.Fprintf(w, "window total: +%d / -%d prod LOC (%d%% deletion)\n", res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
-		fmt.Fprintf(w, "trend: peak_vel=%.1f peak_accel=%+.1f end_vel=%.1f end_ma_del=%.1f%%\n",
-			res.PeakVel, res.PeakAccel, res.EndVel, res.EndMADelPct)
+		fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %7s %7s %7s %-6s %-8s %3d %s\n",
+			p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, velS, maS, accS, p.Status, base, p.WinCommits, formatRuleCounts(p.AlertRules))
+	}
+	renderReplayPlainFooter(w, res, true)
+}
+
+func renderReplayPlainTrend(w io.Writer, res ReplayResult) {
+	fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %7s %7s %7s %6s %4s %4s %4s %4s %4s\n",
+		"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "VEL/C", "MA", "ACC", "MAXCMD", "BIGF", "GOD", "TONL", "PARA", "UNWR")
+	for i, p := range res.Points {
+		ad, velS, maS, accS := formatReplayMetrics(i, p, "-")
+		fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %7s %7s %7s %6d %4d %4d %4d %4d %4d\n",
+			p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, velS, maS, accS, p.MaxCmdLOC, p.BigFiles, p.GodTypes, p.TestOnly, p.Parallels, p.Unwired)
+	}
+	renderReplayPlainFooter(w, res, false)
+}
+
+func renderReplayPlainFooter(w io.Writer, res ReplayResult, withWindow bool) {
+	fmt.Fprintf(w, "window total: +%d / -%d prod LOC (%d%% deletion)\n", res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
+	fmt.Fprintf(w, "trend: peak_vel=%.1f peak_accel=%+.1f end_vel=%.1f end_ma_del=%.1f%%\n",
+		res.PeakVel, res.PeakAccel, res.EndVel, res.EndMADelPct)
+	if withWindow {
 		fmt.Fprintf(w, "window check: %d/%d checkpoints alerted\n", res.AlertCheckpoints, len(res.Points))
 		if len(res.WindowRuleCounts) > 0 {
 			fmt.Fprintf(w, "alert rules: %s\n", formatRuleCounts(res.WindowRuleCounts))
@@ -338,39 +351,10 @@ func Replay(w io.Writer, format string, res ReplayResult) error {
 			fmt.Fprintf(w, "first alert: #%d %s %s (%s)\n",
 				res.FirstAlert.Index, res.FirstAlert.Date, res.FirstAlert.SHA, formatRuleCounts(res.FirstAlert.Rules))
 		}
-		if res.BloatAlert {
-			fmt.Fprintf(w, "ALERT: %s\n", res.AlertReason)
-		}
-		return nil
 	}
-
-	fmt.Fprintf(w, "%-4s %-10s %-8s %7s %4s %17s %7s %7s %7s %6s %4s %4s %4s %4s %4s\n",
-		"#", "DATE", "SHA", "PRODLOC", "DIRS", "ADD/DEL (DEL%)", "VEL/C", "MA", "ACC", "MAXCMD", "BIGF", "GOD", "TONL", "PARA", "UNWR")
-	for i, p := range res.Points {
-		ad := "-"
-		if p.Added > 0 || p.Deleted > 0 {
-			ad = fmt.Sprintf("+%d/-%d (%d%%)", p.Added, p.Deleted, p.DelPct)
-		}
-		velS := "-"
-		maS := "-"
-		accS := "-"
-		if i > 0 {
-			velS = fmt.Sprintf("%.1f", p.VelPerCommit)
-			maS = fmt.Sprintf("%.1f", p.MAVel)
-		}
-		if i >= 2 {
-			accS = fmt.Sprintf("%+.1f", p.Accel)
-		}
-		fmt.Fprintf(w, "%-4d %-10s %-8s %7d %4d %17s %7s %7s %7s %6d %4d %4d %4d %4d %4d\n",
-			p.Index, p.Date, p.SHA, p.ProdLOC, p.Dirs, ad, velS, maS, accS, p.MaxCmdLOC, p.BigFiles, p.GodTypes, p.TestOnly, p.Parallels, p.Unwired)
-	}
-	fmt.Fprintf(w, "window total: +%d / -%d prod LOC (%d%% deletion)\n", res.TotalAdded, res.TotalDeleted, res.TotalDelPct)
-	fmt.Fprintf(w, "trend: peak_vel=%.1f peak_accel=%+.1f end_vel=%.1f end_ma_del=%.1f%%\n",
-		res.PeakVel, res.PeakAccel, res.EndVel, res.EndMADelPct)
 	if res.BloatAlert {
 		fmt.Fprintf(w, "ALERT: %s\n", res.AlertReason)
 	}
-	return nil
 }
 
 func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn bool) error {
@@ -389,6 +373,8 @@ func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn boo
 	switch resolveFormat(w, format) {
 	case "pretty":
 		return renderWindowPretty(w, scope, rep, failOnWarn, prettyColor())
+	case "summary":
+		return renderSummary(w, rep.Violations, failOnWarn, UseColor(w), scope)
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")

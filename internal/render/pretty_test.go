@@ -11,67 +11,82 @@ import (
 	"github.com/veleno-dev/ratchet/internal/model"
 )
 
-func TestPretty_ScanGroupedAndWidthBounded(t *testing.T) {
+func TestPretty_FileLayout(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	t.Setenv("COLUMNS", "86")
-	rep := model.Report{
-		FileCount:     12,
-		ProdLOC:       1540,
-		TestLOC:       320,
-		AllDirs:       []string{"cmd", "internal/a"},
-		ProdLOCByLang: map[model.Lang]int{model.LangGo: 1540},
-		FuncTail:      model.FuncTailStats{Count: 40, P50: 14, P95: 38, P99: 62, Max: 88},
-	}
+	t.Setenv("COLUMNS", "92")
 	viols := []model.Violation{
-		{Rule: "func-complexity", Severity: model.SeverityWarn, Target: "internal/a/a.go:Small", File: "internal/a/a.go", Line: 10, Head: 22, Message: "Small has cognitive complexity 22 (max 18)"},
-		{Rule: "func-complexity", Severity: model.SeverityWarn, Target: "internal/a/a.go:Huge", File: "internal/a/a.go", Line: 40, Head: 95, Message: "Huge has cognitive complexity 95 (max 18)"},
-		{Rule: "func-params", Severity: model.SeverityWarn, Target: "internal/a/a.go:Many", File: "internal/a/a.go", Line: 60, Head: 8, Message: "Many has 8 parameters (max 5)"},
-		{Rule: "file-import-weight", Severity: model.SeverityWarn, Target: "internal/a/a.go", File: "internal/a/a.go", Head: 45, Message: "internal/a/a.go uses 45 distinct imported symbols (max 40)"},
-		{Rule: "test-name", Severity: model.SeverityWarn, Target: "internal/a/a_test.go:TestOne", File: "internal/a/a_test.go", Line: 12, Message: "test name TestOneVeryLongName is too verbose (6-word run)"},
-		{Rule: "test-name", Severity: model.SeverityWarn, Target: "internal/a/a_test.go:TestTwo", File: "internal/a/a_test.go", Line: 34, Message: "test name TestTwoVeryLongName is too verbose (6-word run)"},
-		{Rule: "pkg-island", Severity: model.SeverityWarn, Target: "internal/analyze", Message: "internal/analyze has 2 islands"},
-		{Rule: "code-golf", Severity: model.SeverityError, File: "internal/a/b.go", Line: 5, Message: "internal/a/b.go:5: vowelless name bcfg", Fix: "Rename bcfg."},
+		{Rule: "func-complexity", Severity: model.SeverityError, Target: "internal/lang/go.go:ExtractGo", File: "internal/lang/go.go", Line: 107, Head: 216, Message: "ExtractGo has cognitive complexity 216 (max 18)"},
+		{Rule: "func-params", Severity: model.SeverityError, Target: "internal/analyze/quality.go:add", File: "internal/analyze/quality.go", Line: 280, Head: 8, Message: "add has 8 parameters (max 5)"},
+		{Rule: "test-name", Severity: model.SeverityError, Target: "internal/analyze/analyze_test.go:TestLong", File: "internal/analyze/analyze_test.go", Line: 79, Message: "test name TestLongName is too verbose (6-word run (max 5))"},
+		{Rule: "file-import-weight", Severity: model.SeverityError, Target: "internal/lang/go_clones.go", File: "internal/lang/go_clones.go", Head: 43, Message: "internal/lang/go_clones.go uses 43 distinct imported symbols (max 40)"},
+		{Rule: "ast-clone", Severity: model.SeverityWarn, File: "cmd/ratchet/main.go", Line: 196, Message: "structural AST clone (45 tokens) matches cmd/ratchet/main.go:165"},
 	}
 
 	var buf bytes.Buffer
-	if err := Scan(&buf, ScanInput{Format: "pretty", Label: ".", Report: rep, Violations: viols, Config: config.Default()}); err != nil {
+	if err := Scan(&buf, ScanInput{Format: "pretty", Label: ".", Violations: viols, Config: config.Default()}); err != nil {
 		t.Fatalf("Scan pretty: %v", err)
 	}
 	out := buf.String()
 	for _, want := range []string{
-		"ratchet scan · .",
-		"Errors (1)",
-		"✗ code-golf (1)",
-		"Warnings (7)",
-		"Complexity & Size (3)",
-		"func-complexity (2)  cognitive complexity, max 18",
-		"95/18  Huge",
-		"8 params  Many",
-		"45/40 imports",
-		"Structure & Coupling (2)",
-		"Naming & Style (2)",
-		"×2  lines 12, 34",
+		"internal/lang/go.go",
+		"107  FAIL  ExtractGo: complexity 216 (max 18)",
+		"func-complexity",
+		"280  FAIL  add: 8 params (max 5)",
+		"79  FAIL  verbose test name (6-word run, max 5)",
+		"-  FAIL  43 imported symbols (max 40)",
+		"196  WARN  duplicate block (45 tokens) matches :165",
+		"FAIL  4 errors, 1 warning in 5 files",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("pretty scan missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Index(out, "95/18  Huge") > strings.Index(out, "22/18  Small") {
-		t.Errorf("expected worst-first ordering (95 before 22):\n%s", out)
-	}
-	if strings.Index(out, "Errors (1)") > strings.Index(out, "Complexity & Size") {
-		t.Errorf("errors must render before warning categories:\n%s", out)
+	if strings.Index(out, "internal/lang/go.go") > strings.Index(out, "cmd/ratchet/main.go") {
+		t.Errorf("error files must appear before warn-only files:\n%s", out)
 	}
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		if utf8.RuneCountInString(line) > 86 {
-			t.Errorf("line exceeds 86 cols (%d): %q", utf8.RuneCountInString(line), line)
+		if utf8.RuneCountInString(line) > 92 {
+			t.Errorf("line exceeds 92 cols (%d): %q", utf8.RuneCountInString(line), line)
+		}
+	}
+}
+
+func TestPretty_SummaryScorecard(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	viols := []model.Violation{
+		{Rule: "func-complexity", Severity: model.SeverityError, Target: "internal/lang/go.go:ExtractGo", File: "internal/lang/go.go", Line: 107, Head: 216, Message: "ExtractGo has cognitive complexity 216 (max 18)"},
+		{Rule: "func-complexity", Severity: model.SeverityError, Target: "internal/analyze/diff.go:Diff", File: "internal/analyze/diff.go", Line: 85, Head: 47, Message: "Diff has cognitive complexity 47 (max 18)"},
+		{Rule: "func-params", Severity: model.SeverityError, Target: "internal/analyze/quality.go:add", File: "internal/analyze/quality.go", Line: 280, Head: 8, Message: "add has 8 parameters (max 5)"},
+		{Rule: "test-name", Severity: model.SeverityError, File: "a_test.go", Line: 10, Message: "test name X is too verbose"},
+		{Rule: "test-name", Severity: model.SeverityError, File: "b_test.go", Line: 20, Message: "test name Y is too verbose"},
+		{Rule: "pkg-island", Severity: model.SeverityError, Target: "internal/analyze", Message: "internal/analyze has 2 islands"},
+	}
+
+	var buf bytes.Buffer
+	if err := Scan(&buf, ScanInput{Format: "summary", Label: ".", Violations: viols, Config: config.Default()}); err != nil {
+		t.Fatalf("Scan summary: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"FAIL  6 errors · 0 warnings",
+		"2  func-complexity",
+		"worst: ExtractGo (216/18)",
+		"2  test-name",
+		"2 files",
+		"1  func-params",
+		"add (8/5)",
+		"1  pkg-island",
+		"internal/analyze",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("summary missing %q:\n%s", want, out)
 		}
 	}
 }
 
 func TestPretty_ColorNoColorAndPlain(t *testing.T) {
 	viols := []model.Violation{
-		{Rule: "code-golf", Severity: model.SeverityWarn, File: "a.go", Line: 3, Message: "bad name"},
+		{Rule: "code-golf", Severity: model.SeverityError, File: "a.go", Line: 3, Message: "bad name"},
 	}
 
 	t.Setenv("NO_COLOR", "")
@@ -103,7 +118,7 @@ func TestPretty_ColorNoColorAndPlain(t *testing.T) {
 
 func TestPretty_DiffWindowReplay(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	t.Setenv("COLUMNS", "86")
+	t.Setenv("COLUMNS", "92")
 	var diffBuf bytes.Buffer
 	err := Diff(&diffBuf, DiffInput{
 		Format:     "pretty",
@@ -115,7 +130,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Diff pretty: %v", err)
 	}
-	if !strings.Contains(diffBuf.String(), "ratchet diff · origin/main → WORKTREE") || !strings.Contains(diffBuf.String(), "✓ No violations") {
+	if !strings.Contains(diffBuf.String(), "PASS  0 errors") || !strings.Contains(diffBuf.String(), "origin/main → WORKTREE") {
 		t.Errorf("unexpected diff pretty:\n%s", diffBuf.String())
 	}
 
@@ -133,7 +148,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 	if err := Window(&winBuf, "pretty", wrep, false); err != nil {
 		t.Fatalf("Window pretty: %v", err)
 	}
-	if !strings.Contains(winBuf.String(), "ratchet window · last 10 merges") || !strings.Contains(winBuf.String(), "PASS") {
+	if !strings.Contains(winBuf.String(), "PASS  0 errors") || !strings.Contains(winBuf.String(), "last 10 merges") {
 		t.Errorf("unexpected window pretty:\n%s", winBuf.String())
 	}
 
@@ -156,45 +171,6 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 	}
 	if !strings.Contains(repBuf.String(), "ratchet replay · ratchet") || !strings.Contains(repBuf.String(), "ALERT") {
 		t.Errorf("unexpected replay pretty:\n%s", repBuf.String())
-	}
-}
-
-func TestPretty_CollapseAllAndNarrowWidth(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	t.Setenv("COLUMNS", "64")
-	var viols []model.Violation
-	for i := 1; i <= 8; i++ {
-		viols = append(viols, model.Violation{
-			Rule:     "func-complexity",
-			Severity: model.SeverityWarn,
-			Target:   "internal/a/file.go:Fn",
-			File:     "internal/a/file.go",
-			Line:     i * 10,
-			Head:     18 + i,
-			Message:  "Fn has cognitive complexity 25 (max 18)",
-			Fix:      "Flatten Fn.",
-		})
-	}
-
-	var compact bytes.Buffer
-	if err := Scan(&compact, ScanInput{Format: "pretty", Label: ".", Violations: viols, Config: config.Default(), FailOnWarn: true}); err != nil {
-		t.Fatalf("Scan compact: %v", err)
-	}
-	if !strings.Contains(compact.String(), "… +3 more") || !strings.Contains(compact.String(), "Tip: --all") {
-		t.Fatalf("expected preview collapse in compact scan:\n%s", compact.String())
-	}
-	for _, line := range strings.Split(strings.TrimRight(compact.String(), "\n"), "\n") {
-		if utf8.RuneCountInString(line) > 64 {
-			t.Errorf("narrow scan line exceeds 64 cols (%d): %q", utf8.RuneCountInString(line), line)
-		}
-	}
-
-	var expanded bytes.Buffer
-	if err := Scan(&expanded, ScanInput{Format: "pretty", Label: ".", Violations: viols, Config: config.Default(), ShowAll: true}); err != nil {
-		t.Fatalf("Scan ShowAll: %v", err)
-	}
-	if strings.Contains(expanded.String(), "… +3 more") {
-		t.Fatalf("ShowAll must expand all items:\n%s", expanded.String())
 	}
 }
 
