@@ -271,6 +271,9 @@ func TestWaterfall_P95OverflowAndWideCols(t *testing.T) {
 		t.Fatalf("computeScaleCap = %d, want 100", capVal)
 	}
 	p := palette{color: true}
+	if got := renderHeatCell(p, [2]int{25, 0}, capVal); got != p.wrap(heatGrowCode(1), "L") {
+		t.Errorf("sqrt mid cell (25/100) = %q, want L", got)
+	}
 	if got := renderHeatCell(p, [2]int{5000, 0}, capVal); got != p.wrap("1;38;5;196", "+") {
 		t.Errorf("grow overflow = %q, want bold red +", got)
 	}

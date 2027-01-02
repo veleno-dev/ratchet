@@ -184,10 +184,10 @@ func formatScaleLegend(grid channelGrid) string {
 	}
 	chLOC := max(1, int(math.Round(grid.chanWidth)))
 	if grid.scaleCap < grid.maxMag {
-		return fmt.Sprintf("scale A..Z + / a..z - / = rewrite (Z = %s LOC/%s, +/- >Z max %s, 1 %s = %s LOC)  ·  unchanged = ·",
+		return fmt.Sprintf("scale A..Z + / a..z - / = rewrite (sqrt, Z = %s LOC/%s, +/- >Z max %s, 1 %s = %s LOC)  ·  unchanged = ·",
 			formatInt(grid.scaleCap), chUnit, formatInt(grid.maxMag), chUnit, formatInt(chLOC))
 	}
-	return fmt.Sprintf("scale A..Z + / a..z - / = rewrite (Z = %s LOC/%s, 1 %s = %s LOC)  ·  unchanged = ·",
+	return fmt.Sprintf("scale A..Z + / a..z - / = rewrite (sqrt, Z = %s LOC/%s, 1 %s = %s LOC)  ·  unchanged = ·",
 		formatInt(grid.scaleCap), chUnit, chUnit, formatInt(chLOC))
 }
 
@@ -241,7 +241,8 @@ func renderHeatCell(p palette, pair [2]int, scaleCap int) string {
 	}
 	idx := 0
 	if scaleCap > 1 {
-		idx = int(math.Round(float64(mag-1) * float64(len(wowGrowDigits)-1) / float64(scaleCap-1)))
+		ratio := (math.Sqrt(float64(mag)) - 1) / (math.Sqrt(float64(scaleCap)) - 1)
+		idx = int(math.Round(ratio * float64(len(wowGrowDigits)-1)))
 		idx = max(0, min(len(wowGrowDigits)-1, idx))
 	}
 	tier := (idx * 4) / len(wowGrowDigits)
