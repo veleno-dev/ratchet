@@ -178,7 +178,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 		t.Fatalf("Replay heatmap pretty: %v", err)
 	}
 	hOut := heatBuf.String()
-	wantRow0 := strings.Repeat(". ", 24) + strings.Repeat(" ", 23)
+	wantRow0 := strings.Repeat(". ", 18) + strings.Repeat(" ", 35)
 	for _, want := range []string{wowHeader, "Files", "2 → 2 files", wantRow0, "Z", "scale 1..Z", ". unchanged", "zoom: ratchet replay", "errors 4 → 2"} {
 		if !strings.Contains(hOut, want) {
 			t.Errorf("replay channel printout missing %q:\n%s", want, hOut)
@@ -216,6 +216,43 @@ func TestFormatInt_Separators(t *testing.T) {
 	for _, tc := range cases {
 		if got := formatInt(tc.in); got != tc.want {
 			t.Errorf("formatInt(%d) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestChannelGrid_CompactionNextRow(t *testing.T) {
+	res := ReplayResult{
+		FileOrder: []string{"a.go", "b.go", "c.go"},
+		Points: []ReplayPoint{
+			{Index: 1, ProdLOC: 500, FileLOC: map[string]int{"a.go": 250, "b.go": 250}},
+			{Index: 2, ProdLOC: 750, FileLOC: map[string]int{"b.go": 250, "c.go": 500}, FileDelta: map[string][2]int{"a.go": {0, 250}, "c.go": {500, 0}}},
+			{Index: 3, ProdLOC: 750, FileLOC: map[string]int{"b.go": 250, "c.go": 500}},
+		},
+	}
+	grid := buildChannelGrid(res)
+	for c := 0; c < 9; c++ {
+		if grid.rows[1][c][0] != 0 || grid.rows[1][c][1] == 0 {
+			t.Errorf("row 1 ch %d: want deletion only, got %v", c, grid.rows[1][c])
+		}
+	}
+	for c := 9; c < 18; c++ {
+		if !grid.occupied[1][c] || grid.rows[1][c] != [2]int{} {
+			t.Errorf("row 1 ch %d: want untouched occupied, got occ=%v delta=%v", c, grid.occupied[1][c], grid.rows[1][c])
+		}
+	}
+	for c := 18; c < 36; c++ {
+		if grid.rows[1][c][0] == 0 || grid.rows[1][c][1] != 0 {
+			t.Errorf("row 1 ch %d: want new-file addition only, got %v", c, grid.rows[1][c])
+		}
+	}
+	for c := 0; c < 27; c++ {
+		if !grid.occupied[2][c] {
+			t.Errorf("row 2 ch %d: want compacted occupied", c)
+		}
+	}
+	for c := 27; c < 36; c++ {
+		if grid.occupied[2][c] {
+			t.Errorf("row 2 ch %d: want freed empty channel after compaction", c)
 		}
 	}
 }

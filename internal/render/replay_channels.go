@@ -45,13 +45,18 @@ type channelGrid struct {
 	zoomedList []channelFileEntry
 }
 
+type rowLayout struct {
+	spans map[string]fileSpan
+	total float64
+}
+
 func buildChannelGrid(res ReplayResult) channelGrid {
 	points := res.Points
 	if len(points) == 0 {
 		return channelGrid{}
 	}
 	order := resolveFileOrder(res)
-	peakLOC := peakReplayLOC(points)
+	layouts, headSpans, peakLOC := buildRowLayouts(order, points)
 	winStart, winEnd, zoomed, zoomRange := resolveChannelWindow(peakLOC, res.ChannelRange)
 	chanW := math.Max(1e-9, (winEnd-winStart)/float64(wowChannelCount))
 	grid := channelGrid{
@@ -64,22 +69,57 @@ func buildChannelGrid(res ReplayResult) channelGrid {
 		zoomed:    zoomed,
 		zoomRange: zoomRange,
 	}
-	var prevSpans map[string]fileSpan
 	totals := map[string][2]int{}
 	for i, pt := range points {
-		curSpans, totalLOC := layoutFileSpans(order, pt.FileLOC)
-		grid.markOccupied(i, totalLOC)
+		grid.markOccupied(i, layouts[i].total)
 		if i == 0 && len(points) == 1 {
-			grid.seedInitialRow(0, curSpans)
+			grid.seedInitialRow(0, layouts[0].spans)
 		} else if i > 0 {
-			grid.accumulateRow(i, pt.FileDelta, curSpans, prevSpans, totals)
+			grid.accumulateRow(i, pt.FileDelta, layouts[i].spans, totals)
 		}
-		prevSpans = curSpans
 	}
 	if zoomed {
-		grid.zoomedList = grid.buildZoomedFileList(order, prevSpans, totals)
+		grid.zoomedList = grid.buildZoomedFileList(order, headSpans, totals)
 	}
 	return grid
+}
+
+func buildRowLayouts(order []string, points []ReplayPoint) ([]rowLayout, map[string]fileSpan, int) {
+	layouts := make([]rowLayout, len(points))
+	peak := 1
+	var prevSpans map[string]fileSpan
+	var prevTotal float64
+	for i, pt := range points {
+		curSpans, curTotal := layoutFileSpans(order, pt.FileLOC)
+		rowSpans, rowTotal := curSpans, curTotal
+		if i > 0 {
+			rowSpans, rowTotal = extendRowSpans(order, prevSpans, prevTotal, pt.FileLOC)
+		}
+		layouts[i] = rowLayout{spans: rowSpans, total: rowTotal}
+		peak = max(peak, int(math.Ceil(rowTotal)), pt.ProdLOC)
+		prevSpans, prevTotal = curSpans, curTotal
+	}
+	return layouts, prevSpans, peak
+}
+
+func extendRowSpans(order []string, prev map[string]fileSpan, prevTotal float64, curLOC map[string]int) (map[string]fileSpan, float64) {
+	spans := make(map[string]fileSpan, len(prev)+len(curLOC))
+	for f, sp := range prev {
+		spans[f] = sp
+	}
+	cursor := prevTotal
+	for _, f := range order {
+		if _, existed := prev[f]; existed {
+			continue
+		}
+		loc := curLOC[f]
+		if loc <= 0 {
+			continue
+		}
+		spans[f] = fileSpan{start: cursor, end: cursor + float64(loc), loc: loc}
+		cursor += float64(loc)
+	}
+	return spans, cursor
 }
 
 func (g *channelGrid) markOccupied(rowIdx int, totalLOC float64) {
@@ -88,16 +128,6 @@ func (g *channelGrid) markOccupied(rowIdx int, totalLOC float64) {
 			g.occupied[rowIdx][c] = true
 		}
 	}
-}
-
-func peakReplayLOC(points []ReplayPoint) int {
-	peak := 1
-	for _, pt := range points {
-		if pt.ProdLOC > peak {
-			peak = pt.ProdLOC
-		}
-	}
-	return peak
 }
 
 func resolveChannelWindow(peakLOC int, chRange [2]int) (winStart, winEnd float64, zoomed bool, zr [2]int) {
@@ -159,17 +189,14 @@ func (g *channelGrid) seedInitialRow(rowIdx int, spans map[string]fileSpan) {
 	g.finalizeRow(rowIdx, raw)
 }
 
-func (g *channelGrid) accumulateRow(rowIdx int, deltas map[string][2]int, curSpans, prevSpans map[string]fileSpan, totals map[string][2]int) {
+func (g *channelGrid) accumulateRow(rowIdx int, deltas map[string][2]int, rowSpans map[string]fileSpan, totals map[string][2]int) {
 	var raw [wowChannelCount][2]float64
 	for f, pair := range deltas {
 		added, deleted := pair[0], pair[1]
 		if added == 0 && deleted == 0 {
 			continue
 		}
-		sp, ok := curSpans[f]
-		if !ok {
-			sp, ok = prevSpans[f]
-		}
+		sp, ok := rowSpans[f]
 		if !ok || sp.end <= sp.start {
 			continue
 		}
