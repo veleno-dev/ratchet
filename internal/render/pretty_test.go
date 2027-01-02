@@ -184,6 +184,9 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 			t.Errorf("replay channel printout missing %q:\n%s", want, hOut)
 		}
 	}
+	if strings.Count(hOut, wowHeader) != 2 {
+		t.Errorf("expected channel header at top and bottom (2), got %d:\n%s", strings.Count(hOut, wowHeader), hOut)
+	}
 
 	heat.ChannelRange = [2]int{1, 15}
 	var zoomBuf bytes.Buffer
