@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	wowDigits     = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	wowHeader     = "0 1 2 3 4 5 6 7 8 9 a b c d e f g h i j k l m n o p q r s t u v w x y z"
-	wowStripWidth = wowChannelCount*2 - 1
+	wowGrowDigits   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	wowShrinkDigits = "abcdefghijklmnopqrstuvwxyz"
+	wowHeader       = "0 1 2 3 4 5 6 7 8 9 a b c d e f g h i j k l m n o p q r s t u v w x y z"
+	wowStripWidth   = wowChannelCount*2 - 1
 )
 
 func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
@@ -144,7 +145,7 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 	}
 	chLOC := max(1, int(math.Round(grid.chanWidth)))
 	if grid.maxMag > 0 {
-		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale 1..Z (Z = %s LOC/%s, 1 %s = %s LOC)  ·  . unchanged  ·  amber→red +  ·  green -  ·  cyan rewrite",
+		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale A..Z (+) / a..z (-) · Z = %s LOC/%s (1 %s = %s LOC)  ·  . unchanged  ·  cyan rewrite",
 			formatInt(grid.maxMag), chUnit, chUnit, formatInt(chLOC))))
 	}
 	if !grid.zoomed {
@@ -198,18 +199,18 @@ func renderHeatCell(p palette, pair [2]int, maxMag int) string {
 	}
 	idx := 0
 	if maxMag > 1 {
-		idx = int(math.Round(float64(mag-1) * float64(len(wowDigits)-1) / float64(maxMag-1)))
-		idx = max(0, min(len(wowDigits)-1, idx))
+		idx = int(math.Round(float64(mag-1) * float64(len(wowGrowDigits)-1) / float64(maxMag-1)))
+		idx = max(0, min(len(wowGrowDigits)-1, idx))
 	}
-	ch := wowDigits[idx : idx+1]
-	tier := (idx * 4) / len(wowDigits)
+	tier := (idx * 4) / len(wowGrowDigits)
 	net := pair[0] - pair[1]
 	switch {
 	case net > 0:
-		return p.wrap(heatGrowCode(tier), ch)
+		return p.wrap(heatGrowCode(tier), wowGrowDigits[idx:idx+1])
 	case net < 0:
-		return p.wrap(heatShrinkCode(tier), ch)
+		return p.wrap(heatShrinkCode(tier), wowShrinkDigits[idx:idx+1])
 	default:
+		ch := wowGrowDigits[idx : idx+1]
 		if tier >= 2 {
 			return p.wrap("1;38;5;51", ch)
 		}
