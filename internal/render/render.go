@@ -77,8 +77,6 @@ type ScanInput struct {
 	Label      string
 	Report     model.Report
 	Violations []model.Violation
-	Files      []model.SourceFile
-	SourceDir  string
 	Config     config.Config
 	FailOnWarn bool
 }
@@ -90,16 +88,12 @@ type DiffInput struct {
 	BaseReport model.Report
 	HeadReport model.Report
 	Violations []model.Violation
-	Files      []model.SourceFile
-	SourceDir  string
 	FailOnWarn bool
 }
 
 type WindowInput struct {
 	Format     string
 	Report     analyze.WindowReport
-	Files      []model.SourceFile
-	SourceDir  string
 	FailOnWarn bool
 }
 

@@ -231,12 +231,11 @@ func applyBless(viols []model.Violation, dir, headRef string, cfg config.Config)
 }
 
 type DiffResult struct {
-	BaseRef    string             `json:"base_ref"`
-	HeadRef    string             `json:"head_ref"`
-	BaseReport model.Report       `json:"base_report"`
-	HeadReport model.Report       `json:"head_report"`
-	Violations []model.Violation  `json:"violations"`
-	Files      []model.SourceFile `json:"-"`
+	BaseRef    string            `json:"base_ref"`
+	HeadRef    string            `json:"head_ref"`
+	BaseReport model.Report      `json:"base_report"`
+	HeadReport model.Report      `json:"head_report"`
+	Violations []model.Violation `json:"violations"`
 }
 
 func EvalDiff(opts DiffOpts) (DiffResult, error) {
@@ -292,7 +291,6 @@ func EvalDiff(opts DiffOpts) (DiffResult, error) {
 		BaseReport: baseRep,
 		HeadReport: headRep,
 		Violations: viols,
-		Files:      headFiles,
 	}, nil
 }
 
@@ -308,7 +306,6 @@ func Diff(out io.Writer, opts DiffOpts) (int, error) {
 		BaseReport: result.BaseReport,
 		HeadReport: result.HeadReport,
 		Violations: result.Violations,
-		Files:      result.Files,
 		FailOnWarn: opts.FailOnWarn,
 	}); err != nil {
 		return 2, err
