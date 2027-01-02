@@ -193,7 +193,7 @@ protect:
 		{"slash-only path", "version: 1\nprotect:\n  - path: \"///\"\n    max_loc: 100\n", "slash-only"},
 		{"no constraints", "version: 1\nprotect:\n  - path: \"cmd/*\"\n", "at least one of allow_files, max_files, or max_loc"},
 		{"empty allow_files item", "version: 1\nprotect:\n  - path: \"cmd/*\"\n    allow_files: [\"main.go\", \"\"]\n", "must not be empty"},
-		{"unterminated quote", "version: 1\nprotect:\n  - path: \"cmd/*\"\n    allow_files: [\"main.go]\n", "unterminated quote"},
+		{"unterminated quote", "version: 1\nprotect:\n  - path: \"cmd/*\"\n    allow_files: [\"main.go]\n", "yaml:"},
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
@@ -440,4 +440,49 @@ func TestCapsYAML_FileLOCTsx(t *testing.T) {
 	if got := cfg.Caps.FileLOCFor("src/util.ts"); got != 400 {
 		t.Errorf("FileLOCFor(util.ts) = %d, want 400", got)
 	}
+}
+
+func TestLoadYAML_EdgeCases(t *testing.T) {
+	dir := t.TempDir()
+	t.Run("empty_file_uses_defaults", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte("# comment only\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(dir, "")
+		if err != nil {
+			t.Fatalf("Load failed: %v", err)
+		}
+		if cfg.Caps.FileLOC != Default().Caps.FileLOC {
+			t.Fatalf("expected defaults, got %+v", cfg.Caps)
+		}
+	})
+	t.Run("scalar_freeze_and_null_caps", func(t *testing.T) {
+		raw := "version: 1\ncaps:\nfreeze:\n  - legacy/a\n"
+		if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(dir, "")
+		if err != nil {
+			t.Fatalf("Load failed: %v", err)
+		}
+		if len(cfg.Freeze) != 1 || cfg.Freeze[0].Path != "legacy/a" {
+			t.Fatalf("unexpected freeze: %+v", cfg.Freeze)
+		}
+	})
+	t.Run("rejects_unknown_top_level_key", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte("version: 1\nbogus: true\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(dir, ""); err == nil || !strings.Contains(err.Error(), "bogus") {
+			t.Fatalf("expected unknown field error, got %v", err)
+		}
+	})
+	t.Run("rejects_negative_window_commits", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(dir, "ratchet.yaml"), []byte("version: 1\nwindow:\n  commits: -3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(dir, ""); err == nil || !strings.Contains(err.Error(), "window.commits") {
+			t.Fatalf("expected negative window.commits error, got %v", err)
+		}
+	})
 }

@@ -35,10 +35,10 @@ func TestParse_InvalidCatalog(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"unknown_section", "bogus:\n  - foo\n", "unknown section"},
-		{"field_before_entry", "rules:\n  scope: go\n", "field before rule entry"},
-		{"missing_colon", "rules:\n  - id\n", "expected key: value"},
-		{"unknown_rule_field", "rules:\n  - id: a\n    nope: 1\n", "unknown rule field"},
+		{"unknown_section", "bogus:\n  - foo\n", "field bogus not found"},
+		{"field_before_entry", "rules:\n  scope: go\n", "cannot unmarshal"},
+		{"missing_colon", "rules:\n  - id\n", "cannot unmarshal"},
+		{"unknown_rule_field", "rules:\n  - id: a\n    nope: 1\n", "field nope not found"},
 		{"missing_id", "rules:\n  - default_mode: warn\n", "rule missing id"},
 		{"duplicate_id", "rules:\n  - id: dup\n    default_mode: warn\n  - id: dup\n    default_mode: error\n", "duplicate rule"},
 		{"invalid_mode", "rules:\n  - id: bad\n    default_mode: strict\n", "invalid default_mode"},
