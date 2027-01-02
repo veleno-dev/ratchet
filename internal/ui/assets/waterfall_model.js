@@ -176,10 +176,25 @@ function buildAxisSegments(files, lo, hi, spans, basePrefix) {
     if (expanded.length <= 1) break;
     segs = segs.slice(0, idx).concat(expanded, segs.slice(idx + 1));
   }
+  const baseCounts = countSegmentBasenames(segs);
   for (let i = 0; i < segs.length; i++) {
-    segs[i].label = formatSegmentLabel(segs[i], basePrefix);
+    segs[i].label = formatSegmentLabel(segs[i], basePrefix, baseCounts);
   }
   return segs;
+}
+
+function countSegmentBasenames(segs) {
+  const counts = {};
+  for (let i = 0; i < segs.length; i++) {
+    const base = pathBase(segs[i].prefix);
+    counts[base] = (counts[base] || 0) + 1;
+  }
+  return counts;
+}
+
+function pathBase(p) {
+  const slash = p.lastIndexOf("/");
+  return slash >= 0 ? p.slice(slash + 1) : p;
 }
 
 function findDominantDir(segs) {
@@ -215,7 +230,9 @@ function groupChildren(files, lo, hi, spans, basePrefix) {
   return out;
 }
 
-function formatSegmentLabel(seg, basePrefix) {
+function formatSegmentLabel(seg, basePrefix, baseCounts) {
+  const base = pathBase(seg.prefix);
+  if (baseCounts[base] === 1) return base;
   if (!basePrefix) return seg.prefix;
   const pref = basePrefix + "/";
   if (seg.prefix.indexOf(pref) === 0) {
