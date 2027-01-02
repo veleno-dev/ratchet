@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
@@ -18,83 +19,166 @@ func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
 	if label == "" {
 		label = "."
 	}
-	badge := "PASS"
-	if res.BloatAlert || res.AlertCheckpoints > 0 {
-		badge = "ALERT"
-	}
-	writeBanner(w, p, "ratchet replay · "+label, badge, width)
+	writeBanner(w, p, "ratchet replay · "+label, replayBadge(res), width)
 	fmt.Fprintln(w)
 	if res.Check == "window" {
 		renderReplayWindowTable(w, p, res.Points, width)
 	} else {
-		renderReplayTrendTable(w, p, res.Points, width)
+		renderReplayHealthTable(w, p, res.Points, width)
 	}
 	renderReplaySummary(w, p, res, width)
 	return nil
 }
 
+func replayBadge(res ReplayResult) string {
+	if res.Check == "window" {
+		if res.BloatAlert || res.AlertCheckpoints > 0 {
+			return "ALERT"
+		}
+		return "PASS"
+	}
+	if len(res.Points) == 0 {
+		return "PASS"
+	}
+	endErr := res.Points[len(res.Points)-1].Errors
+	if endErr == 0 {
+		return "PASS"
+	}
+	return fmt.Sprintf("FAIL · %d %s", endErr, pluralWord(endErr, "error", "errors"))
+}
+
+func replayRangeLabels(points []ReplayPoint) (header string, labels []string, colW int) {
+	labels = make([]string, len(points))
+	multi := false
+	for i, pt := range points {
+		if i > 0 && pt.Index-points[i-1].Index > 1 {
+			multi = true
+			labels[i] = fmt.Sprintf("%d→%d (%dc)", points[i-1].Index, pt.Index, pt.Index-points[i-1].Index)
+		} else {
+			labels[i] = strconv.Itoa(pt.Index)
+		}
+	}
+	header = "#"
+	if multi {
+		header = "Range"
+	}
+	colW = utf8.RuneCountInString(header)
+	for _, s := range labels {
+		colW = max(colW, utf8.RuneCountInString(s))
+	}
+	return header, labels, max(colW, 3)
+}
+
 func renderReplayWindowTable(w io.Writer, p palette, points []ReplayPoint, width int) {
-	header := fmt.Sprintf("%s %s %s %s %s %s %s %s",
-		padRight("#", 3), padRight("Date", 10), padRight("SHA", 7),
-		padLeft("LOC", 7), padLeft("Add/Del (Del%)", 17),
-		padLeft("Vel", 5), padRight("State", 5), "Alerts",
+	colHdr, labels, rangeW := replayRangeLabels(points)
+	header := fmt.Sprintf("%s  %s  %s  %s  %s  %s  %s",
+		padRight(colHdr, rangeW), padRight("Date", 10), padLeft("LOC", 7),
+		padLeft("Net", 7), padLeft("Err", 4), padRight("State", 5), "Alerts",
 	)
 	fmt.Fprintln(w, p.bold(header))
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", width)))
+	alertW := max(14, width-rangeW-45)
 	for i, pt := range points {
-		addDel, vel, _, _ := formatReplayMetrics(i, pt, "—")
-		alerts := truncateRight(formatRuleCounts(pt.AlertRules), max(12, width-62))
-		fmt.Fprintf(w, "%s %s %s %s %s %s %s %s\n",
-			padRight(strconv.Itoa(pt.Index), 3),
-			padRight(pt.Date, 10),
-			p.dim(padRight(truncateRight(pt.SHA, 7), 7)),
+		prevErr := pt.Errors
+		if i > 0 {
+			prevErr = points[i-1].Errors
+		}
+		alerts := truncateRight(formatRuleCounts(pt.AlertRules), alertW)
+		fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s\n",
+			padRight(labels[i], rangeW),
+			p.dim(padRight(pt.Date, 10)),
 			padLeft(formatInt(pt.ProdLOC), 7),
-			colorReplayAddDel(p, pt, padLeft(addDel, 17)),
-			padLeft(vel, 5),
+			colorReplayNet(p, i, pt.NetLOC, 7),
+			colorTrendDelta(p, i, pt.Errors, prevErr, 4),
 			colorReplayStatus(p, pt.Status, padRight(pt.Status, 5)),
 			p.dim(alerts),
 		)
 	}
 }
 
-func renderReplayTrendTable(w io.Writer, p palette, points []ReplayPoint, width int) {
-	header := fmt.Sprintf("%s %s %s %s %s %s %s %s %s %s",
-		padRight("#", 3), padRight("Date", 10), padRight("SHA", 7),
-		padLeft("LOC", 7), padLeft("Dirs", 4), padLeft("Add/Del (Del%)", 17),
-		padLeft("Vel", 5), padLeft("Acc", 6), padLeft("Big", 3), padLeft("God", 3),
+func renderReplayHealthTable(w io.Writer, p palette, points []ReplayPoint, width int) {
+	colHdr, labels, rangeW := replayRangeLabels(points)
+	header := fmt.Sprintf("%s %s %s %s %s %s %s  %s",
+		padRight(colHdr, rangeW), padRight("Date", 10), padLeft("LOC", 7),
+		padLeft("Net", 7), padLeft("Err", 3), padLeft("p95", 3), padLeft("Cog", 3), "Where",
 	)
 	fmt.Fprintln(w, p.bold(header))
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", width)))
+	whereW := max(18, width-rangeW-41)
 	for i, pt := range points {
-		addDel, vel, _, acc := formatReplayMetrics(i, pt, "—")
-		fmt.Fprintf(w, "%s %s %s %s %s %s %s %s %s %s\n",
-			padRight(strconv.Itoa(pt.Index), 3),
-			padRight(pt.Date, 10),
-			p.dim(padRight(truncateRight(pt.SHA, 7), 7)),
+		prevErr, prevCog := pt.Errors, pt.MaxCog
+		if i > 0 {
+			prevErr = points[i-1].Errors
+			prevCog = points[i-1].MaxCog
+		}
+		where := truncateRight(formatReplayWhere(i, pt), whereW)
+		fmt.Fprintf(w, "%s %s %s %s %s %s %s  %s\n",
+			padRight(labels[i], rangeW),
+			p.dim(padRight(pt.Date, 10)),
 			padLeft(formatInt(pt.ProdLOC), 7),
-			padLeft(formatInt(pt.Dirs), 4),
-			colorReplayAddDel(p, pt, padLeft(addDel, 17)),
-			padLeft(vel, 5), padLeft(acc, 6),
-			padLeft(strconv.Itoa(pt.BigFiles), 3),
-			padLeft(strconv.Itoa(pt.GodTypes), 3),
+			colorReplayNet(p, i, pt.NetLOC, 7),
+			colorTrendDelta(p, i, pt.Errors, prevErr, 3),
+			p.dim(padLeft(strconv.Itoa(pt.FuncP95), 3)),
+			colorTrendDelta(p, i, pt.MaxCog, prevCog, 3),
+			p.dim(where),
 		)
 	}
 }
 
+func formatReplayWhere(index int, pt ReplayPoint) string {
+	if index == 0 {
+		return fmt.Sprintf("%d %s (initial)", pt.Dirs, pluralWord(pt.Dirs, "dir", "dirs"))
+	}
+	if pt.ChangedFiles == 0 && pt.Added == 0 && pt.Deleted == 0 {
+		return "no prod changes"
+	}
+	if pt.TopDir == "" {
+		return fmt.Sprintf("in-place (+%d/-%d)", pt.Added, pt.Deleted)
+	}
+	if pt.ChangedDirs <= 1 {
+		return fmt.Sprintf("%s (%df)", pt.TopDir, pt.ChangedFiles)
+	}
+	return fmt.Sprintf("%s (%d%%, %df)", pt.TopDir, pt.TopDirPct, pt.ChangedFiles)
+}
+
+func colorReplayNet(p palette, index, net, width int) string {
+	if index == 0 {
+		return p.dim(padLeft("—", width))
+	}
+	if net == 0 {
+		return p.dim(padLeft("0", width))
+	}
+	if net < 0 {
+		return p.green(padLeft(formatInt(net), width))
+	}
+	text := padLeft("+"+formatInt(net), width)
+	if net >= 500 {
+		return p.red(text)
+	}
+	return p.yellow(text)
+}
+
+func colorTrendDelta(p palette, index, cur, prev, width int) string {
+	text := padLeft(strconv.Itoa(cur), width)
+	if index == 0 || cur == prev {
+		return p.dim(text)
+	}
+	if cur > prev {
+		return p.red(text)
+	}
+	return p.green(text)
+}
+
 func renderReplaySummary(w io.Writer, p palette, res ReplayResult, width int) {
 	fmt.Fprintf(w, "\n%s\n", p.dim(strings.Repeat("─", width)))
-	status := p.boldGreen("PASS")
-	if res.BloatAlert || res.AlertCheckpoints > 0 {
-		status = p.boldRed("ALERT")
+	if len(res.Points) > 0 {
+		first := res.Points[0]
+		last := res.Points[len(res.Points)-1]
+		net := last.ProdLOC - first.ProdLOC
+		fmt.Fprintf(w, "%s → %s prod LOC (%s net)  ·  errors %d → %d  ·  p95 %d → %d  ·  max cog %d → %d\n",
+			formatInt(first.ProdLOC), formatInt(last.ProdLOC), colorSignedDelta(p, net),
+			first.Errors, last.Errors, first.FuncP95, last.FuncP95, first.MaxCog, last.MaxCog)
 	}
-	fmt.Fprintf(w, "%s  %s / %s prod LOC (%s deletion)\n",
-		status,
-		colorAdded(p, res.TotalAdded),
-		colorDeleted(p, res.TotalDeleted),
-		colorDelPct(p, res.TotalDelPct),
-	)
-	fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("trend  peak_vel %.1f · peak_accel %+.1f · end_vel %.1f · end_ma_del %.1f%%",
-		res.PeakVel, res.PeakAccel, res.EndVel, res.EndMADelPct)))
 	if res.Check == "window" {
 		fmt.Fprintf(w, "alerts  %d/%d checkpoints", res.AlertCheckpoints, len(res.Points))
 		if len(res.WindowRuleCounts) > 0 {
@@ -153,27 +237,12 @@ func formatReplayMetrics(index int, pt ReplayPoint, dash string) (addDel, vel, m
 	return addDel, vel, ma, acc
 }
 
-func colorReplayAddDel(p palette, pt ReplayPoint, padded string) string {
-	if pt.Added == 0 && pt.Deleted == 0 {
-		return p.dim(padded)
-	}
-	if pt.DelPct >= 30 {
-		return p.green(padded)
-	}
-	if pt.DelPct >= 15 {
-		return p.yellow(padded)
-	}
-	return p.red(padded)
-}
-
 func colorReplayStatus(p palette, status, padded string) string {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
 	case "PASS", "OK":
 		return p.green(padded)
 	case "FAIL", "ALERT":
 		return p.boldRed(padded)
-	case "WARN":
-		return p.yellow(padded)
 	default:
 		return p.dim(padded)
 	}

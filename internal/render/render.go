@@ -36,6 +36,13 @@ type ReplayPoint struct {
 	TestOnly     int            `json:"test_only"`
 	Parallels    int            `json:"parallels"`
 	Unwired      int            `json:"unwired"`
+	Errors       int            `json:"errors,omitempty"`
+	FuncP95      int            `json:"func_p95,omitempty"`
+	MaxCog       int            `json:"max_cog,omitempty"`
+	TopDir       string         `json:"top_dir,omitempty"`
+	TopDirPct    int            `json:"top_dir_pct,omitempty"`
+	ChangedFiles int            `json:"changed_files,omitempty"`
+	ChangedDirs  int            `json:"changed_dirs,omitempty"`
 	FrozenLOC    int            `json:"frozen_loc,omitempty"`
 	Status       string         `json:"status,omitempty"`
 	BaseSHA      string         `json:"base_sha,omitempty"`
