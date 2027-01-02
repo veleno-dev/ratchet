@@ -19,7 +19,7 @@ func TestPretty_FileLayout(t *testing.T) {
 		{Rule: "func-params", Severity: model.SeverityError, Target: "internal/analyze/quality.go:add", File: "internal/analyze/quality.go", Line: 280, Head: 8, Message: "add has 8 parameters (max 5)"},
 		{Rule: "test-name", Severity: model.SeverityError, Target: "internal/analyze/analyze_test.go:TestLong", File: "internal/analyze/analyze_test.go", Line: 79, Message: "test name TestLongName is too verbose (6-word run (max 5))"},
 		{Rule: "file-import-weight", Severity: model.SeverityError, Target: "internal/lang/go_clones.go", File: "internal/lang/go_clones.go", Head: 43, Message: "internal/lang/go_clones.go uses 43 distinct imported symbols (max 40)"},
-		{Rule: "ast-clone", Severity: model.SeverityWarn, File: "cmd/ratchet/main.go", Line: 196, Message: "structural AST clone (45 tokens) matches cmd/ratchet/main.go:165"},
+		{Rule: "ast-clone", Severity: model.SeverityWarn, File: "cmd/ratchet/main.go", Line: 196, Message: "structural AST clone (12 lines) matches cmd/ratchet/main.go:165"},
 	}
 
 	var buf bytes.Buffer
@@ -34,7 +34,7 @@ func TestPretty_FileLayout(t *testing.T) {
 		"280  FAIL  add: 8 params (max 5)",
 		"79  FAIL  verbose test name (6-word run, max 5)",
 		"-  FAIL  43 imported symbols (max 40)",
-		"196  WARN  duplicate block (45 tokens) matches :165",
+		"196  WARN  duplicate block (12 lines) matches :165",
 		"FAIL  4 errors, 1 warning in 5 files",
 	} {
 		if !strings.Contains(out, want) {
