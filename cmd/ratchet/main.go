@@ -103,13 +103,7 @@ func cmdUI(args []string) int {
 	noOpen := fs.Bool("no-open", false, "do not open the browser automatically")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	fs.Parse(args)
-	if err := ui.Serve(ui.Options{
-		Dir:        targetDir(fs),
-		ConfigPath: *cfgPath,
-		Addr:       *addr,
-		NoOpen:     *noOpen,
-		Version:    version,
-	}); err != nil {
+	if err := ui.Serve(ui.Options{Dir: targetDir(fs), ConfigPath: *cfgPath, Addr: *addr, NoOpen: *noOpen, Version: version}); err != nil {
 		return die(err)
 	}
 	return 0
@@ -208,21 +202,14 @@ func cmdReplay(args []string) int {
 	since := fs.String("since", "", "window duration when --check window (e.g. 14d, 2w)")
 	ma := fs.Int("ma", 3, "moving average window size in checkpoints")
 	name := fs.String("name", "", "repo label for trends and HTML charts")
+	channels := fs.String("channels", "", "zoom channel range A-B within 1..50 (e.g. 6-9)")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, or html")
 	fs.Parse(args)
 	return exitCode(run.Replay(os.Stdout, run.ReplayOpts{
-		Dir:     targetDir(fs),
-		Ref:     *ref,
-		Step:    *step,
-		Limit:   *limit,
-		Check:   *check,
-		Commits: *commitsN,
-		Since:   *since,
-		Config:  *cfgPath,
-		Format:  *format,
-		MA:      *ma,
-		Name:    *name,
+		Dir: targetDir(fs), Ref: *ref, Step: *step, Limit: *limit, Check: *check,
+		Commits: *commitsN, Since: *since, Config: *cfgPath, Format: *format,
+		MA: *ma, Name: *name, Channels: *channels,
 	}))
 }
 

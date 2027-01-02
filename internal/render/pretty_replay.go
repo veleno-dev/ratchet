@@ -10,7 +10,11 @@ import (
 	"unicode/utf8"
 )
 
-const wowDigits = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const (
+	wowDigits    = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	wowHeaderTop = "00000000011111111112222222222333333333344444444445"
+	wowHeaderBot = "12345678901234567890123456789012345678901234567890"
+)
 
 func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
 	p := palette{color: color}
@@ -29,7 +33,7 @@ func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
 		renderReplayWindowSummary(w, p, res, width)
 		return nil
 	}
-	renderReplayHeatmap(w, p, res.Points, width)
+	renderWowChannelPrintout(w, p, res, width)
 	return nil
 }
 
@@ -50,48 +54,97 @@ func replayBadge(res ReplayResult) string {
 	return fmt.Sprintf("FAIL · %d %s", endErr, pluralWord(endErr, "error", "errors"))
 }
 
-type dirRow struct {
-	dir   string
-	start int
-	end   int
-	net   int
+func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width int) {
+	if len(res.Points) == 0 {
+		fmt.Fprintln(w, p.dim("no commits in replay"))
+		return
+	}
+	grid := buildChannelGrid(res)
+	colHdr, labels, rangeW := replayRangeLabels(res.Points)
+	sepW := grid.renderHeader(w, p, colHdr, rangeW, width)
+	for i, pt := range res.Points {
+		strip := formatChannelStrip(p, grid.rows[i], grid.maxMag)
+		fmt.Fprintf(w, "%s  %s %s %s %s %s\n",
+			strip,
+			padRight(labels[i], rangeW), p.dim(padRight(pt.Date, 10)),
+			padLeft(formatInt(pt.ProdLOC), 6), colorReplayNet(p, i, pt.NetLOC, 7),
+			colorErrorCount(p, pt.Errors, 3))
+	}
+	renderWowFooter(w, p, res.Points, grid, sepW)
+	if grid.zoomed {
+		renderZoomedFiles(w, p, grid.zoomedList)
+	}
 }
 
-func collectReplayDirs(points []ReplayPoint) ([]dirRow, int) {
-	if len(points) == 0 {
-		return nil, 0
+func (g channelGrid) renderHeader(w io.Writer, p palette, colHdr string, rangeW, width int) int {
+	title := "CHANNEL NUMBER (01..50, oldest → newest)"
+	if g.zoomed {
+		title = fmt.Sprintf("CHANNELS %02d..%02d → 50 SUB-CHANNELS (01..50)", g.zoomRange[0], g.zoomRange[1])
 	}
+	fmt.Fprintln(w, p.dim(title))
+	fmt.Fprintln(w, p.bold(wowHeaderTop))
+	fmt.Fprintf(w, "%s  %s %s %s %s %s\n",
+		p.bold(wowHeaderBot),
+		p.bold(padRight(colHdr, rangeW)), p.bold(padRight("Date", 10)),
+		p.bold(padLeft("LOC", 6)), p.bold(padLeft("Net", 7)), p.bold(padLeft("Err", 3)))
+	sepW := max(width, wowChannelCount+rangeW+32)
+	fmt.Fprintln(w, p.dim(strings.Repeat("─", sepW)))
+	return sepW
+}
+
+func formatChannelStrip(p palette, row [wowChannelCount][2]int, maxMag int) string {
+	var strip strings.Builder
+	for c := 0; c < wowChannelCount; c++ {
+		strip.WriteString(renderHeatCell(p, row[c], maxMag))
+	}
+	return strip.String()
+}
+
+func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelGrid, sepW int) {
 	first := points[0]
 	last := points[len(points)-1]
-	seen := make(map[string]bool)
-	maxMag := 0
-	for i, pt := range points {
-		for d := range pt.DirLOC {
-			seen[d] = true
-		}
-		if i == 0 {
-			continue
-		}
-		for d, pair := range pt.DirDelta {
-			seen[d] = true
-			if mag := cellMagnitude(pair); mag > maxMag {
-				maxMag = mag
-			}
-		}
+	net := last.ProdLOC - first.ProdLOC
+	fmt.Fprintln(w, p.dim(strings.Repeat("─", sepW)))
+	errText := fmt.Sprintf("%d → %d", first.Errors, last.Errors)
+	if last.Errors > 0 {
+		errText = p.boldRed(errText)
+	} else {
+		errText = p.green(errText)
 	}
-	rows := make([]dirRow, 0, len(seen))
-	for d := range seen {
-		s := first.DirLOC[d]
-		e := last.DirLOC[d]
-		rows = append(rows, dirRow{dir: d, start: s, end: e, net: e - s})
+	fmt.Fprintf(w, "Total  %s → %s prod LOC (%s net)  ·  errors %s\n",
+		formatInt(first.ProdLOC), formatInt(last.ProdLOC), colorSignedDelta(p, net), errText)
+	chUnit := "ch"
+	if grid.zoomed {
+		chUnit = "sub-ch"
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].end != rows[j].end {
-			return rows[i].end > rows[j].end
+	chLOC := max(1, int(math.Round(grid.chanWidth)))
+	if grid.maxMag > 0 {
+		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale 1..Z (Z = %s LOC/%s, 1 %s = %s LOC)  ·  amber→red +  ·  green -  ·  cyan rewrite",
+			formatInt(grid.maxMag), chUnit, chUnit, formatInt(chLOC))))
+	}
+	if !grid.zoomed {
+		fmt.Fprintln(w, p.dim("zoom: ratchet replay --step 1 --channels A-B"))
+	}
+}
+
+func renderZoomedFiles(w io.Writer, p palette, entries []channelFileEntry) {
+	fmt.Fprintln(w)
+	if len(entries) == 0 {
+		fmt.Fprintln(w, p.dim("no living files in this channel range at head"))
+		return
+	}
+	fmt.Fprintln(w, p.bold("Files in channel range (head)"))
+	for _, e := range entries {
+		span := fmt.Sprintf("%02d..%02d", e.startCh, e.endCh)
+		if e.startCh == e.endCh {
+			span = fmt.Sprintf("  %02d  ", e.startCh)
 		}
-		return rows[i].dir < rows[j].dir
-	})
-	return rows, maxMag
+		delta := ""
+		if e.totalAdd > 0 || e.totalDel > 0 {
+			delta = fmt.Sprintf("  +%s/-%s", formatInt(e.totalAdd), formatInt(e.totalDel))
+		}
+		fmt.Fprintf(w, "  %s  %-42s %5s LOC%s\n", p.cyan(span), e.path, formatInt(e.loc), p.dim(delta))
+	}
 }
 
 func cellMagnitude(pair [2]int) int {
@@ -161,142 +214,6 @@ func heatShrinkCode(tier int) string {
 	}
 }
 
-type heatmapMatrix struct {
-	points []ReplayPoint
-	rows   []dirRow
-	maxMag int
-	pkgW   int
-	width  int
-}
-
-func renderReplayHeatmap(w io.Writer, p palette, points []ReplayPoint, width int) {
-	rows, maxMag := collectReplayDirs(points)
-	if len(points) == 0 {
-		fmt.Fprintln(w, p.dim("no commits in replay"))
-		return
-	}
-	m := heatmapMatrix{
-		points: points,
-		rows:   rows,
-		maxMag: maxMag,
-		pkgW:   measureDirColumn(rows),
-		width:  width,
-	}
-	steps := len(points) - 1
-	availCols := width - m.pkgW - 25
-	if steps > 0 && steps > availCols {
-		renderReplayVerticalMatrix(w, p, m)
-		return
-	}
-	renderReplayHorizontalMatrix(w, p, m)
-}
-
-func measureDirColumn(rows []dirRow) int {
-	w := len("Package")
-	for _, r := range rows {
-		w = max(w, utf8.RuneCountInString(r.dir))
-	}
-	return min(w, 24)
-}
-
-func renderReplayHorizontalMatrix(w io.Writer, p palette, m heatmapMatrix) {
-	steps := len(m.points) - 1
-	pitch := 1
-	if steps > 0 && steps*2 <= m.width-m.pkgW-25 {
-		pitch = 2
-	}
-	ruler := buildCommitRuler(m.points, pitch)
-	fmt.Fprintf(w, "%s %s %s %s  %s\n",
-		p.bold(padRight("Package", m.pkgW)), p.bold(padLeft("Start", 6)),
-		p.bold(padLeft("End", 6)), p.bold(padLeft("Net", 7)), p.dim(ruler))
-	fmt.Fprintln(w, p.dim(strings.Repeat("─", m.width)))
-
-	for _, r := range m.rows {
-		var cells strings.Builder
-		for i := 1; i < len(m.points); i++ {
-			cells.WriteString(renderHeatCell(p, m.points[i].DirDelta[r.dir], m.maxMag))
-			if pitch == 2 && i < len(m.points)-1 {
-				cells.WriteByte(' ')
-			}
-		}
-		fmt.Fprintf(w, "%s %s %s %s  %s\n",
-			padRight(truncateRight(r.dir, m.pkgW), m.pkgW),
-			p.dim(padLeft(formatInt(r.start), 6)),
-			padLeft(formatInt(r.end), 6),
-			colorReplayNet(p, 1, r.net, 7),
-			cells.String(),
-		)
-	}
-	renderHeatmapFooter(w, p, m)
-}
-
-func buildCommitRuler(points []ReplayPoint, pitch int) string {
-	if len(points) < 2 {
-		return ""
-	}
-	left := strconv.Itoa(points[1].Index)
-	right := strconv.Itoa(points[len(points)-1].Index)
-	span := (len(points)-1)*pitch - (pitch - 1)
-	if len(points) == 2 || span <= len(left)+len(right) {
-		return left + "→" + right
-	}
-	return left + strings.Repeat(" ", span-len(left)-len(right)) + right
-}
-
-func renderReplayVerticalMatrix(w io.Writer, p palette, m heatmapMatrix) {
-	maxCols := min(len(m.rows), min(len(wowDigits), max(8, m.width-42)))
-	shown := m.rows[:maxCols]
-	var legend []string
-	var colKeys strings.Builder
-	for i, r := range shown {
-		k := wowDigits[i : i+1]
-		colKeys.WriteString(k)
-		legend = append(legend, k+":"+r.dir)
-	}
-	for _, line := range wrapText(strings.Join(legend, "  "), m.width) {
-		fmt.Fprintln(w, p.dim(line))
-	}
-	fmt.Fprintln(w)
-	colHdr, labels, rangeW := replayRangeLabels(m.points)
-	fmt.Fprintf(w, "%s %s  %s  %s %s %s\n",
-		p.bold(padRight(colHdr, rangeW)), p.bold(padRight("Date", 10)),
-		p.bold(colKeys.String()), p.bold(padLeft("LOC", 7)), p.bold(padLeft("Net", 7)), p.bold(padLeft("Err", 3)))
-	fmt.Fprintln(w, p.dim(strings.Repeat("─", m.width)))
-	for i, pt := range m.points {
-		var cells strings.Builder
-		for _, r := range shown {
-			if i == 0 {
-				cells.WriteByte(' ')
-			} else {
-				cells.WriteString(renderHeatCell(p, pt.DirDelta[r.dir], m.maxMag))
-			}
-		}
-		fmt.Fprintf(w, "%s %s  %s  %s %s %s\n",
-			padRight(labels[i], rangeW), p.dim(padRight(pt.Date, 10)),
-			cells.String(), padLeft(formatInt(pt.ProdLOC), 7),
-			colorReplayNet(p, i, pt.NetLOC, 7), colorErrorCount(p, pt.Errors, 3))
-	}
-	renderHeatmapFooter(w, p, m)
-}
-
-func renderHeatmapFooter(w io.Writer, p palette, m heatmapMatrix) {
-	first := m.points[0]
-	last := m.points[len(m.points)-1]
-	net := last.ProdLOC - first.ProdLOC
-	fmt.Fprintln(w, p.dim(strings.Repeat("─", m.width)))
-	errText := fmt.Sprintf("%d → %d", first.Errors, last.Errors)
-	if last.Errors > 0 {
-		errText = p.boldRed(errText)
-	} else {
-		errText = p.green(errText)
-	}
-	fmt.Fprintf(w, "Total  %s → %s prod LOC (%s net)  ·  errors %s\n",
-		formatInt(first.ProdLOC), formatInt(last.ProdLOC), colorSignedDelta(p, net), errText)
-	if m.maxMag > 0 {
-		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale 1..Z (Z = %s LOC)  ·  amber→red +  ·  green -  ·  cyan rewrite", formatInt(m.maxMag))))
-	}
-}
-
 func colorErrorCount(p palette, count, width int) string {
 	text := padLeft(strconv.Itoa(count), width)
 	if count > 0 {
@@ -324,7 +241,7 @@ func replayRangeLabels(points []ReplayPoint) (header string, labels []string, co
 	for _, s := range labels {
 		colW = max(colW, utf8.RuneCountInString(s))
 	}
-	return header, labels, max(colW, 3)
+	return header, labels, max(colW, 2)
 }
 
 func renderReplayWindowTable(w io.Writer, p palette, points []ReplayPoint, width int) {

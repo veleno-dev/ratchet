@@ -294,16 +294,16 @@ func CommitList(repo, ref string, limit int) ([]CommitInfo, error) {
 }
 
 func DiffNumstat(repo, from, to string, excludes []string) (added, deleted int, err error) {
-	added, deleted, _, err = DiffDirNumstat(repo, from, to, excludes)
+	added, deleted, _, err = DiffFileNumstat(repo, from, to, excludes)
 	return added, deleted, err
 }
 
-func DiffDirNumstat(repo, from, to string, excludes []string) (added, deleted int, byDir map[string][2]int, err error) {
+func DiffFileNumstat(repo, from, to string, excludes []string) (added, deleted int, byFile map[string][2]int, err error) {
 	out, err := exec.Command("git", "-C", repo, "diff", "--numstat", from, to).Output()
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	byDir = map[string][2]int{}
+	byFile = map[string][2]int{}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), "\r")
@@ -315,6 +315,7 @@ func DiffDirNumstat(repo, from, to string, excludes []string) (added, deleted in
 		if idx := strings.Index(p, " => "); idx >= 0 {
 			p = resolveRenamePath(p)
 		}
+		p = path.Clean(p)
 		if shouldSkipPath(p, excludes) {
 			continue
 		}
@@ -328,23 +329,12 @@ func DiffDirNumstat(repo, from, to string, excludes []string) (added, deleted in
 		}
 		added += a
 		deleted += d
-		dir := dirOfRelPath(p)
-		cur := byDir[dir]
+		cur := byFile[p]
 		cur[0] += a
 		cur[1] += d
-		byDir[dir] = cur
+		byFile[p] = cur
 	}
-	return added, deleted, byDir, sc.Err()
-}
-
-func dirOfRelPath(p string) string {
-	p = path.Clean(p)
-	for i := len(p) - 1; i > 0; i-- {
-		if p[i] == '/' {
-			return p[:i]
-		}
-	}
-	return "."
+	return added, deleted, byFile, sc.Err()
 }
 
 func resolveRenamePath(p string) string {

@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,17 +19,18 @@ import (
 )
 
 type ReplayOpts struct {
-	Dir     string
-	Ref     string
-	Step    int
-	Limit   int
-	Check   string
-	Commits int
-	Since   string
-	Config  string
-	Format  string
-	MA      int
-	Name    string
+	Dir      string
+	Ref      string
+	Step     int
+	Limit    int
+	Check    string
+	Commits  int
+	Since    string
+	Config   string
+	Format   string
+	MA       int
+	Name     string
+	Channels string
 }
 
 type replayState struct {
@@ -54,15 +57,21 @@ func EvalReplay(opts ReplayOpts) (render.ReplayResult, error) {
 	if err != nil {
 		return render.ReplayResult{}, err
 	}
+	chRange, err := parseChannelRange(opts.Channels)
+	if err != nil {
+		return render.ReplayResult{}, err
+	}
 	res := render.ReplayResult{
-		Repo:  resolveRepoName(opts.Dir, opts.Name),
-		Ref:   opts.Ref,
-		Check: opts.Check,
+		Repo:         resolveRepoName(opts.Dir, opts.Name),
+		Ref:          opts.Ref,
+		Check:        opts.Check,
+		ChannelRange: chRange,
 	}
 	if opts.Check == "window" {
 		res.WindowRuleCounts = map[string]int{}
 	}
 	prevSHA := ""
+	seenFiles := map[string]bool{}
 	for i, commit := range state.commits {
 		if i != 0 && i != len(state.commits)-1 && i%opts.Step != 0 {
 			continue
@@ -71,11 +80,45 @@ func EvalReplay(opts ReplayOpts) (render.ReplayResult, error) {
 		if err != nil {
 			return render.ReplayResult{}, err
 		}
+		recordBirthOrder(&res.FileOrder, seenFiles, pt.FileLOC)
 		prevSHA = commit.SHA
 		res.Points = append(res.Points, pt)
 	}
 	finalizeReplayTotals(&res, opts.MA)
 	return res, nil
+}
+
+func parseChannelRange(raw string) ([2]int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return [2]int{}, nil
+	}
+	left, right, ok := strings.Cut(raw, "-")
+	if !ok {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 50 {
+			return [2]int{}, fmt.Errorf("replay: invalid --channels %q (expected 1-50 or A-B)", raw)
+		}
+		return [2]int{n, n}, nil
+	}
+	a, errA := strconv.Atoi(strings.TrimSpace(left))
+	b, errB := strconv.Atoi(strings.TrimSpace(right))
+	if errA != nil || errB != nil || a < 1 || b > 50 || a > b {
+		return [2]int{}, fmt.Errorf("replay: invalid --channels %q (expected A-B within 1..50)", raw)
+	}
+	return [2]int{a, b}, nil
+}
+
+func recordBirthOrder(order *[]string, seen map[string]bool, fileLOC map[string]int) {
+	var fresh []string
+	for f, loc := range fileLOC {
+		if loc > 0 && !seen[f] {
+			seen[f] = true
+			fresh = append(fresh, f)
+		}
+	}
+	sort.Strings(fresh)
+	*order = append(*order, fresh...)
 }
 
 func Replay(out io.Writer, opts ReplayOpts) (int, error) {
@@ -134,25 +177,25 @@ func (s *replayState) evalPoint(index int, commit source.CommitInfo, prevSHA str
 	}
 	_, maxCmd := rep.MaxCmdBin()
 	viols := analyze.ScanViolations(rep, s.cfg)
-	dirLOC := make(map[string]int, len(rep.DirLOC))
-	for d, loc := range rep.DirLOC {
-		dirLOC[d] = loc
+	fileLOC := make(map[string]int, len(rep.FileLOC))
+	for f, loc := range rep.FileLOC {
+		fileLOC[f] = loc
 	}
 	pt := render.ReplayPoint{
 		Index: index + 1, Date: commit.Date, Unix: commit.Unix, SHA: shortSHA(commit.SHA),
 		ProdLOC: rep.ProdLOC, Dirs: len(rep.AllDirs), MaxCmdLOC: maxCmd,
 		BigFiles: len(rep.BigFiles), GodTypes: len(rep.GodTypes),
 		TestOnly: len(rep.TestOnlyTypes), Parallels: len(rep.Parallels), Unwired: len(rep.UnwiredPkgs),
-		Errors: len(viols), DirLOC: dirLOC,
+		Errors: len(viols), FileLOC: fileLOC,
 	}
 	for _, fr := range s.cfg.Freeze {
 		pt.FrozenLOC += rep.PrefixLOC(fr.Path)
 	}
 	if prevSHA != "" {
-		if added, deleted, byDir, err := source.DiffDirNumstat(s.opts.Dir, prevSHA, commit.SHA, s.cfg.Exclude); err == nil {
+		if added, deleted, byFile, err := source.DiffFileNumstat(s.opts.Dir, prevSHA, commit.SHA, s.cfg.Exclude); err == nil {
 			pt.Added, pt.Deleted = added, deleted
-			if len(byDir) > 0 {
-				pt.DirDelta = byDir
+			if len(byFile) > 0 {
+				pt.FileDelta = byFile
 			}
 			if added > 0 {
 				pt.DelPct = (deleted * 100) / added
