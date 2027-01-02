@@ -64,9 +64,10 @@ func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width in
 	sepW := grid.renderHeader(w, p, colHdr, rangeW, width)
 	for i, pt := range res.Points {
 		strip := formatChannelStrip(p, grid.rows[i], grid.occupied[i], grid.maxMag)
-		fmt.Fprintf(w, "%s  %s %s %s %s %s\n",
+		fmt.Fprintf(w, "%s  %s %s %s %s %s %s\n",
 			strip,
 			padRight(labels[i], rangeW), p.dim(padRight(pt.Date, 10)),
+			p.dim(padLeft(formatInt(livingFileCount(pt)), 5)),
 			padLeft(formatInt(pt.ProdLOC), 6), colorReplayNet(p, i, pt.NetLOC, 7),
 			colorErrorCount(p, pt.Errors, 3))
 	}
@@ -83,13 +84,24 @@ func (g channelGrid) renderHeader(w io.Writer, p palette, colHdr string, rangeW,
 	}
 	fmt.Fprintln(w, p.dim(title))
 	fmt.Fprintln(w, p.bold(wowHeaderTop))
-	fmt.Fprintf(w, "%s  %s %s %s %s %s\n",
+	fmt.Fprintf(w, "%s  %s %s %s %s %s %s\n",
 		p.bold(wowHeaderBot),
 		p.bold(padRight(colHdr, rangeW)), p.bold(padRight("Date", 10)),
-		p.bold(padLeft("LOC", 6)), p.bold(padLeft("Net", 7)), p.bold(padLeft("Err", 3)))
-	sepW := max(width, wowChannelCount+rangeW+32)
+		p.bold(padLeft("Files", 5)), p.bold(padLeft("LOC", 6)),
+		p.bold(padLeft("Net", 7)), p.bold(padLeft("Err", 3)))
+	sepW := max(width, wowChannelCount+rangeW+38)
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", sepW)))
 	return sepW
+}
+
+func livingFileCount(pt ReplayPoint) int {
+	n := 0
+	for _, loc := range pt.FileLOC {
+		if loc > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 func formatChannelStrip(p palette, row [wowChannelCount][2]int, occupied [wowChannelCount]bool, maxMag int) string {
@@ -119,7 +131,8 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 	} else {
 		errText = p.green(errText)
 	}
-	fmt.Fprintf(w, "Total  %s → %s prod LOC (%s net)  ·  errors %s\n",
+	fmt.Fprintf(w, "Total  %s → %s files  ·  %s → %s prod LOC (%s net)  ·  errors %s\n",
+		formatInt(livingFileCount(first)), formatInt(livingFileCount(last)),
 		formatInt(first.ProdLOC), formatInt(last.ProdLOC), colorSignedDelta(p, net), errText)
 	chUnit := "ch"
 	if grid.zoomed {
