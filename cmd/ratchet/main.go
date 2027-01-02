@@ -258,6 +258,7 @@ func cmdSetup(args []string) int {
 	dryRun := fs.Bool("dry-run", false, "preview planned files without writing")
 	force := fs.Bool("force", false, "overwrite existing files that differ")
 	onlyCSV := fs.String("only", "", "comma-separated linter IDs to install")
+	installDeps := fs.Bool("install-deps", false, "install missing linter dependencies without prompting")
 	fs.Parse(args)
 	var only []string
 	if strings.TrimSpace(*onlyCSV) != "" {
@@ -271,6 +272,7 @@ func cmdSetup(args []string) int {
 		Force:       *force,
 		Only:        only,
 		Interactive: setup.IsTerminal(),
+		InstallDeps: *installDeps,
 		In:          os.Stdin,
 		Out:         os.Stdout,
 	})
@@ -278,5 +280,8 @@ func cmdSetup(args []string) int {
 		return die(err)
 	}
 	setup.RenderSummary(os.Stdout, res)
+	if res.HasFailedDeps() {
+		return 1
+	}
 	return 0
 }
