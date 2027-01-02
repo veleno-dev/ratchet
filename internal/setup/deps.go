@@ -10,6 +10,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/veleno-dev/ratchet/internal/render"
 )
 
 type DepStatus string
@@ -349,7 +351,8 @@ func RenderDeps(out io.Writer, deps []DepResult, dryRun bool) {
 	if out == nil || len(deps) == 0 {
 		return
 	}
-	fmt.Fprintln(out, "Dependencies:")
+	color := render.UseColor(out)
+	fmt.Fprintln(out, render.StyleANSI(color, "1", "Dependencies:"))
 	prefix := ""
 	if dryRun {
 		prefix = "[dry-run] "
@@ -362,8 +365,42 @@ func RenderDeps(out io.Writer, deps []DepResult, dryRun bool) {
 		if dep.Err != "" {
 			detail = fmt.Sprintf("%s (%s)", detail, dep.Err)
 		}
-		fmt.Fprintf(out, "  %s%-9s %s — %s\n", prefix, dep.Status, dep.Step.Label, detail)
+		status := styleDepStatus(color, dep.Status)
+		fmt.Fprintf(out, "  %s%s %s — %s\n", prefix, status, dep.Step.Label, detail)
 	}
+}
+
+func styleDepStatus(color bool, status DepStatus) string {
+	padded := fmt.Sprintf("%-9s", status)
+	switch status {
+	case DepInstalled:
+		return render.StyleANSI(color, "32", padded)
+	case DepFailed:
+		return render.StyleANSI(color, "1;31", padded)
+	case DepPlanned:
+		return render.StyleANSI(color, "36", padded)
+	case DepManual:
+		return render.StyleANSI(color, "33", padded)
+	default:
+		return render.StyleANSI(color, "2", padded)
+	}
+}
+
+func styleFileStatus(out io.Writer, status FileStatus) string {
+	color := render.UseColor(out)
+	padded := fmt.Sprintf("%-9s", status)
+	switch status {
+	case StatusCreate:
+		return render.StyleANSI(color, "32", padded)
+	case StatusOverwrite:
+		return render.StyleANSI(color, "33", padded)
+	default:
+		return render.StyleANSI(color, "2", padded)
+	}
+}
+
+func styleSetupHeader(out io.Writer, text string) string {
+	return render.StyleANSI(render.UseColor(out), "1;36", text)
 }
 
 func formatDepCommand(step DepStep) string {
