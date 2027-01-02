@@ -42,7 +42,7 @@ func renderReplayWindowTable(w io.Writer, p palette, points []ReplayPoint, width
 	fmt.Fprintln(w, p.bold(header))
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", width)))
 	for i, pt := range points {
-		addDel, vel, _, _ := formatReplayMetrics(i, pt)
+		addDel, vel, _, _ := formatReplayMetrics(i, pt, "—")
 		alerts := truncateRight(formatRuleCounts(pt.AlertRules), max(12, width-62))
 		fmt.Fprintf(w, "%s %s %s %s %s %s %s %s\n",
 			padRight(strconv.Itoa(pt.Index), 3),
@@ -66,7 +66,7 @@ func renderReplayTrendTable(w io.Writer, p palette, points []ReplayPoint, width 
 	fmt.Fprintln(w, p.bold(header))
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", width)))
 	for i, pt := range points {
-		addDel, vel, _, acc := formatReplayMetrics(i, pt)
+		addDel, vel, _, acc := formatReplayMetrics(i, pt, "—")
 		fmt.Fprintf(w, "%s %s %s %s %s %s %s %s %s %s\n",
 			padRight(strconv.Itoa(pt.Index), 3),
 			padRight(pt.Date, 10),
@@ -135,14 +135,14 @@ func formatRuleSummary(counts map[string]int) string {
 	return strings.Join(parts, " · ")
 }
 
-func formatReplayMetrics(index int, pt ReplayPoint) (addDel, vel, ma, acc string) {
-	addDel = "—"
+func formatReplayMetrics(index int, pt ReplayPoint, dash string) (addDel, vel, ma, acc string) {
+	addDel = dash
 	if pt.Added > 0 || pt.Deleted > 0 {
 		addDel = fmt.Sprintf("+%d/-%d (%d%%)", pt.Added, pt.Deleted, pt.DelPct)
 	}
-	vel = "—"
-	ma = "—"
-	acc = "—"
+	vel = dash
+	ma = dash
+	acc = dash
 	if index > 0 {
 		vel = fmt.Sprintf("%.1f", pt.VelPerCommit)
 		ma = fmt.Sprintf("%.1f", pt.MAVel)
