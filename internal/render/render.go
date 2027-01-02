@@ -57,7 +57,6 @@ type ReplayResult struct {
 	Repo             string            `json:"repo,omitempty"`
 	Ref              string            `json:"ref,omitempty"`
 	MAWindow         int               `json:"ma_window,omitempty"`
-	FileOrder        []string          `json:"file_order,omitempty"`
 	ChannelRange     [2]int            `json:"channel_range,omitempty"`
 	Points           []ReplayPoint     `json:"points"`
 	TotalAdded       int               `json:"total_added"`
