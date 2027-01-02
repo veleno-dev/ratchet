@@ -245,3 +245,15 @@ func TestChannelGrid_StableTreeOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestColorReplayNet_ZeroRewriteCyan(t *testing.T) {
+	p := palette{color: true}
+	untouched := colorReplayNet(p, 1, ReplayPoint{NetLOC: 0}, 3)
+	rewrite := colorReplayNet(p, 1, ReplayPoint{NetLOC: 0, Added: 3, Deleted: 3}, 3)
+	if untouched != p.dim("  0") {
+		t.Errorf("untouched zero net = %q, want dim", untouched)
+	}
+	if rewrite != p.cyan("  0") {
+		t.Errorf("rewrite zero net = %q, want cyan", rewrite)
+	}
+}

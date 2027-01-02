@@ -69,7 +69,7 @@ func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width in
 			strip,
 			padRight(labels[i], rangeW), p.dim(padRight(pt.Date, 10)),
 			p.dim(padLeft(formatInt(livingFileCount(pt)), 5)),
-			padLeft(formatInt(pt.ProdLOC), 6), colorReplayNet(p, i, pt.NetLOC, 7),
+			padLeft(formatInt(pt.ProdLOC), 6), colorReplayNet(p, i, pt, 7),
 			colorErrorCount(p, pt.Errors, 3))
 	}
 	renderWowFooter(w, p, res.Points, grid, sepW)
@@ -286,7 +286,7 @@ func renderReplayWindowTable(w io.Writer, p palette, points []ReplayPoint, width
 		alerts := truncateRight(formatRuleCounts(pt.AlertRules), alertW)
 		fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s\n",
 			padRight(labels[i], rangeW), p.dim(padRight(pt.Date, 10)),
-			padLeft(formatInt(pt.ProdLOC), 7), colorReplayNet(p, i, pt.NetLOC, 7),
+			padLeft(formatInt(pt.ProdLOC), 7), colorReplayNet(p, i, pt, 7),
 			colorErrorCount(p, pt.Errors, 3), colorReplayStatus(p, pt.Status, padRight(pt.Status, 5)),
 			p.dim(alerts),
 		)
@@ -311,18 +311,21 @@ func renderReplayWindowSummary(w io.Writer, p palette, res ReplayResult, width i
 	}
 }
 
-func colorReplayNet(p palette, index, net, width int) string {
+func colorReplayNet(p palette, index int, pt ReplayPoint, width int) string {
 	if index == 0 {
 		return p.dim(padLeft("—", width))
 	}
-	if net == 0 {
+	if pt.NetLOC == 0 {
+		if pt.Added > 0 || pt.Deleted > 0 || len(pt.FileDelta) > 0 {
+			return p.cyan(padLeft("0", width))
+		}
 		return p.dim(padLeft("0", width))
 	}
-	if net < 0 {
-		return p.green(padLeft(formatInt(net), width))
+	if pt.NetLOC < 0 {
+		return p.green(padLeft(formatInt(pt.NetLOC), width))
 	}
-	text := padLeft("+"+formatInt(net), width)
-	if net >= 500 {
+	text := padLeft("+"+formatInt(pt.NetLOC), width)
+	if pt.NetLOC >= 500 {
 		return p.red(text)
 	}
 	return p.yellow(text)
