@@ -2,6 +2,7 @@ package setup
 
 import (
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -267,7 +268,7 @@ func repoWorkDir(info RepoInfo, subDir string) string {
 	if dir == "." {
 		return info.TargetRel
 	}
-	return info.TargetRel + "/" + dir
+	return path.Join(info.TargetRel, dir)
 }
 
 func renderGolangciYAML() string {

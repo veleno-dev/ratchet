@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -20,6 +19,9 @@ type Options struct {
 	Force       bool
 	Only        []string
 	Interactive bool
+	InstallDeps bool
+	LookPath    func(string) (string, error)
+	RunCmd      func(dir string, args []string) error
 	In          io.Reader
 	Out         io.Writer
 }
@@ -42,6 +44,7 @@ type FileResult struct {
 type Result struct {
 	Info     RepoInfo
 	Files    []FileResult
+	Deps     []DepResult
 	Canceled bool
 	DryRun   bool
 	Prompted bool
@@ -62,6 +65,7 @@ func Run(opts Options) (Result, error) {
 		return Result{}, err
 	}
 	selected := Catalog(info)
+	reader := ensureBufReader(opts.In)
 	prompted := false
 	if len(opts.Only) > 0 {
 		selected, err = SelectByIDs(selected, opts.Only)
@@ -71,7 +75,7 @@ func Run(opts Options) (Result, error) {
 	} else if opts.Interactive && !opts.Yes {
 		prompted = true
 		var canceled bool
-		selected, canceled, err = Prompt(opts.In, opts.Out, info, selected)
+		selected, canceled, err = Prompt(reader, opts.Out, info, selected)
 		if err != nil {
 			return Result{}, err
 		}
@@ -84,7 +88,11 @@ func Run(opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Info: info, Files: files, DryRun: opts.DryRun, Prompted: prompted}, nil
+	deps, err := runDeps(reader, info, selected, opts)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Info: info, Files: files, Deps: deps, DryRun: opts.DryRun, Prompted: prompted}, nil
 }
 
 func IsTerminal() bool {
@@ -115,6 +123,7 @@ func RenderSummary(out io.Writer, res Result) {
 	}
 	if len(res.Files) == 0 {
 		fmt.Fprintln(out, "No files planned (no supported tracked languages selected).")
+		RenderDeps(out, res.Deps, res.DryRun)
 		return
 	}
 	prefix := ""
@@ -124,6 +133,7 @@ func RenderSummary(out io.Writer, res Result) {
 	for _, f := range res.Files {
 		fmt.Fprintf(out, "  %s%-9s %s\n", prefix, f.Status, f.Path)
 	}
+	RenderDeps(out, res.Deps, res.DryRun)
 }
 
 func writeDetectedHeader(out io.Writer, info RepoInfo) {
@@ -175,16 +185,17 @@ func Prompt(in io.Reader, out io.Writer, info RepoInfo, opts []Option) ([]Option
 	copy(current, opts)
 	showAll := !info.HasAnyLangOrWorkflow()
 	writeDetectedHeader(out, info)
-	scanner := bufio.NewScanner(in)
+	reader := ensureBufReader(in)
 	for {
 		writePromptMenu(out, info, current, showAll)
-		if !scanner.Scan() {
-			if err := scanner.Err(); err != nil {
-				return nil, false, err
-			}
+		rawLine, readErr := reader.ReadString('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, false, readErr
+		}
+		if errors.Is(readErr, io.EOF) && rawLine == "" {
 			return current, true, nil
 		}
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(rawLine)
 		next, done, canceled, nextShowAll, feedback := handlePromptLine(line, info, current, showAll)
 		current = next
 		showAll = nextShowAll
