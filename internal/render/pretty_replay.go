@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	wowDigits    = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	wowHeaderTop = "00000000011111111112222222222333333333344444444445"
-	wowHeaderBot = "12345678901234567890123456789012345678901234567890"
+	wowDigits     = "123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	wowHeader     = "0 1 2 3 4 5 6 7 8 9 a b c d e f g h i j k l m n o p q r s t u v w x y z"
+	wowStripWidth = wowChannelCount*2 - 1
 )
 
 func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
@@ -78,18 +78,17 @@ func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width in
 }
 
 func (g channelGrid) renderHeader(w io.Writer, p palette, colHdr string, rangeW, width int) int {
-	title := "CHANNEL NUMBER (01..50, oldest → newest)"
+	title := "CHANNELS 0..z (oldest → newest)"
 	if g.zoomed {
-		title = fmt.Sprintf("CHANNELS %02d..%02d → 50 SUB-CHANNELS (01..50)", g.zoomRange[0], g.zoomRange[1])
+		title = fmt.Sprintf("CHANNELS %s..%s → 36 SUB-CHANNELS (0..z)", channelLabel(g.zoomRange[0]), channelLabel(g.zoomRange[1]))
 	}
 	fmt.Fprintln(w, p.dim(title))
-	fmt.Fprintln(w, p.bold(wowHeaderTop))
 	fmt.Fprintf(w, "%s  %s %s %s %s %s %s\n",
-		p.bold(wowHeaderBot),
+		p.bold(wowHeader),
 		p.bold(padRight(colHdr, rangeW)), p.bold(padRight("Date", 10)),
 		p.bold(padLeft("Files", 5)), p.bold(padLeft("LOC", 6)),
 		p.bold(padLeft("Net", 7)), p.bold(padLeft("Err", 3)))
-	sepW := max(width, wowChannelCount+rangeW+38)
+	sepW := max(width, wowStripWidth+rangeW+38)
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", sepW)))
 	return sepW
 }
@@ -107,6 +106,9 @@ func livingFileCount(pt ReplayPoint) int {
 func formatChannelStrip(p palette, row [wowChannelCount][2]int, occupied [wowChannelCount]bool, maxMag int) string {
 	var strip strings.Builder
 	for c := 0; c < wowChannelCount; c++ {
+		if c > 0 {
+			strip.WriteByte(' ')
+		}
 		if cellMagnitude(row[c]) == 0 {
 			if occupied[c] {
 				strip.WriteString(p.dim("."))
@@ -144,7 +146,7 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 			formatInt(grid.maxMag), chUnit, chUnit, formatInt(chLOC))))
 	}
 	if !grid.zoomed {
-		fmt.Fprintln(w, p.dim("zoom: ratchet replay --step 1 --channels A-B"))
+		fmt.Fprintln(w, p.dim("zoom: ratchet replay --step 1 --channels a-f"))
 	}
 }
 
@@ -156,9 +158,9 @@ func renderZoomedFiles(w io.Writer, p palette, entries []channelFileEntry) {
 	}
 	fmt.Fprintln(w, p.bold("Files in channel range (head)"))
 	for _, e := range entries {
-		span := fmt.Sprintf("%02d..%02d", e.startCh, e.endCh)
+		span := fmt.Sprintf("%s..%s", channelLabel(e.startCh), channelLabel(e.endCh))
 		if e.startCh == e.endCh {
-			span = fmt.Sprintf("  %02d  ", e.startCh)
+			span = fmt.Sprintf(" %s  ", channelLabel(e.startCh))
 		}
 		delta := ""
 		if e.totalAdd > 0 || e.totalDel > 0 {

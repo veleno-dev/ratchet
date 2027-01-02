@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -88,6 +87,8 @@ func EvalReplay(opts ReplayOpts) (render.ReplayResult, error) {
 	return res, nil
 }
 
+const channelAlphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+
 func parseChannelRange(raw string) ([2]int, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -95,18 +96,30 @@ func parseChannelRange(raw string) ([2]int, error) {
 	}
 	left, right, ok := strings.Cut(raw, "-")
 	if !ok {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 50 {
-			return [2]int{}, fmt.Errorf("replay: invalid --channels %q (expected 1-50 or A-B)", raw)
+		n, valid := parseChannelIndex(raw)
+		if !valid {
+			return [2]int{}, fmt.Errorf("replay: invalid --channels %q (expected 0..z or a-f)", raw)
 		}
 		return [2]int{n, n}, nil
 	}
-	a, errA := strconv.Atoi(strings.TrimSpace(left))
-	b, errB := strconv.Atoi(strings.TrimSpace(right))
-	if errA != nil || errB != nil || a < 1 || b > 50 || a > b {
-		return [2]int{}, fmt.Errorf("replay: invalid --channels %q (expected A-B within 1..50)", raw)
+	a, okA := parseChannelIndex(left)
+	b, okB := parseChannelIndex(right)
+	if !okA || !okB || a > b {
+		return [2]int{}, fmt.Errorf("replay: invalid --channels %q (expected a-b within 0..z)", raw)
 	}
 	return [2]int{a, b}, nil
+}
+
+func parseChannelIndex(raw string) (int, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if len(s) != 1 {
+		return 0, false
+	}
+	idx := strings.IndexByte(channelAlphabet, s[0])
+	if idx < 0 {
+		return 0, false
+	}
+	return idx + 1, true
 }
 
 func recordBirthOrder(order *[]string, seen map[string]bool, fileLOC map[string]int) {
