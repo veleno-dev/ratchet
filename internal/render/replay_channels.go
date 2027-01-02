@@ -38,6 +38,7 @@ type channelGrid struct {
 	occupied   [][wowChannelCount]bool
 	slots      map[string]fileSpan
 	maxMag     int
+	scaleCap   int
 	peakLOC    int
 	winStart   float64
 	winEnd     float64
@@ -75,11 +76,37 @@ func buildChannelGrid(res ReplayResult) channelGrid {
 			grid.accumulateRow(i, pt, points[i-1].FileLOC, totals)
 		}
 	}
+	grid.scaleCap = computeScaleCap(grid.rows, grid.maxMag)
 	if zoomed {
 		lastLOC := points[len(points)-1].FileLOC
 		grid.zoomedList = grid.buildZoomedFileList(order, lastLOC, totals)
 	}
 	return grid
+}
+
+func computeScaleCap(rows [][wowChannelCount][2]int, maxMag int) int {
+	if maxMag <= 1 {
+		return maxMag
+	}
+	var mags []int
+	for _, row := range rows {
+		for _, pair := range row {
+			if mag := cellMagnitude(pair); mag > 0 {
+				mags = append(mags, mag)
+			}
+		}
+	}
+	if len(mags) < 20 {
+		return maxMag
+	}
+	sort.Ints(mags)
+	idx := int(math.Ceil(float64(len(mags))*0.95)) - 1
+	idx = max(0, min(len(mags)-1, idx))
+	p95 := max(1, mags[idx])
+	if maxMag < p95*3/2 {
+		return maxMag
+	}
+	return p95
 }
 
 func buildTreeSlots(points []ReplayPoint) ([]string, map[string]fileSpan, int) {

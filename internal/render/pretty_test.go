@@ -257,3 +257,32 @@ func TestColorReplayNet_ZeroRewriteCyan(t *testing.T) {
 		t.Errorf("rewrite zero net = %q, want cyan", rewrite)
 	}
 }
+
+func TestWaterfall_P95OverflowAndWideCols(t *testing.T) {
+	rows := make([][wowChannelCount][2]int, 2)
+	for c := 0; c < 20; c++ {
+		rows[0][c] = [2]int{100, 0}
+		rows[1][c] = [2]int{100, 0}
+	}
+	rows[1][20] = [2]int{5000, 0}
+	rows[1][21] = [2]int{0, 6000}
+	capVal := computeScaleCap(rows, 6000)
+	if capVal != 100 {
+		t.Fatalf("computeScaleCap = %d, want 100", capVal)
+	}
+	p := palette{color: true}
+	if got := renderHeatCell(p, [2]int{5000, 0}, capVal); got != p.wrap("1;38;5;196", "+") {
+		t.Errorf("grow overflow = %q, want bold red +", got)
+	}
+	if got := renderHeatCell(p, [2]int{0, 6000}, capVal); got != p.wrap("1;38;5;46", "-") {
+		t.Errorf("shrink overflow = %q, want bold green -", got)
+	}
+
+	cols := computeWowColWidths([]ReplayPoint{
+		{ProdLOC: 241586, Errors: 4943, FileLOC: map[string]int{"a.go": 241586}},
+		{ProdLOC: 251586, NetLOC: 10000, Errors: 4943, FileLOC: map[string]int{"a.go": 251586}},
+	}, 11)
+	if cols.locW != 7 || cols.errW != 4 || cols.netW != 7 {
+		t.Errorf("unexpected wide col widths: %+v", cols)
+	}
+}

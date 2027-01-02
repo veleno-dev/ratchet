@@ -55,6 +55,35 @@ func replayBadge(res ReplayResult) string {
 	return fmt.Sprintf("FAIL · %d %s", endErr, pluralWord(endErr, "error", "errors"))
 }
 
+type wowColWidths struct {
+	rangeW int
+	filesW int
+	locW   int
+	netW   int
+	errW   int
+}
+
+func computeWowColWidths(points []ReplayPoint, rangeW int) wowColWidths {
+	cols := wowColWidths{rangeW: rangeW, filesW: 5, locW: 6, netW: 7, errW: 3}
+	for i, pt := range points {
+		cols.filesW = max(cols.filesW, len(formatInt(livingFileCount(pt))))
+		cols.locW = max(cols.locW, len(formatInt(pt.ProdLOC)))
+		cols.errW = max(cols.errW, len(strconv.Itoa(pt.Errors)))
+		if i > 0 {
+			netLen := len(formatInt(pt.NetLOC))
+			if pt.NetLOC > 0 {
+				netLen++
+			}
+			cols.netW = max(cols.netW, netLen)
+		}
+	}
+	return cols
+}
+
+func (c wowColWidths) lineWidth() int {
+	return wowStripWidth + 2 + c.rangeW + 1 + 10 + 1 + c.filesW + 1 + c.locW + 1 + c.netW + 1 + c.errW
+}
+
 func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width int) {
 	if len(res.Points) == 0 {
 		fmt.Fprintln(w, p.dim("no commits in waterfall"))
@@ -62,15 +91,16 @@ func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width in
 	}
 	grid := buildChannelGrid(res)
 	colHdr, labels, rangeW := replayRangeLabels(res.Points)
-	sepW := grid.renderHeader(w, p, colHdr, rangeW, width)
+	cols := computeWowColWidths(res.Points, rangeW)
+	sepW := grid.renderHeader(w, p, colHdr, cols, width)
 	for i, pt := range res.Points {
-		strip := formatChannelStrip(p, grid.rows[i], grid.occupied[i], grid.maxMag)
+		strip := formatChannelStrip(p, grid.rows[i], grid.occupied[i], grid.scaleCap)
 		fmt.Fprintf(w, "%s  %s %s %s %s %s %s\n",
 			strip,
-			padRight(labels[i], rangeW), p.dim(padRight(pt.Date, 10)),
-			p.dim(padLeft(formatInt(livingFileCount(pt)), 5)),
-			padLeft(formatInt(pt.ProdLOC), 6), colorReplayNet(p, i, pt, 7),
-			colorErrorCount(p, pt.Errors, 3))
+			padRight(labels[i], cols.rangeW), p.dim(padRight(pt.Date, 10)),
+			p.dim(padLeft(formatInt(livingFileCount(pt)), cols.filesW)),
+			padLeft(formatInt(pt.ProdLOC), cols.locW), colorReplayNet(p, i, pt, cols.netW),
+			colorErrorCount(p, pt.Errors, cols.errW))
 	}
 	renderWowFooter(w, p, res.Points, grid, sepW)
 	if grid.zoomed {
@@ -78,7 +108,7 @@ func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width in
 	}
 }
 
-func (g channelGrid) renderHeader(w io.Writer, p palette, colHdr string, rangeW, width int) int {
+func (g channelGrid) renderHeader(w io.Writer, p palette, colHdr string, cols wowColWidths, width int) int {
 	title := "CHANNELS 0..z (tree order)"
 	if g.zoomed {
 		title = fmt.Sprintf("CHANNELS %s..%s → 36 SUB-CHANNELS (0..z)", channelLabel(g.zoomRange[0]), channelLabel(g.zoomRange[1]))
@@ -86,10 +116,10 @@ func (g channelGrid) renderHeader(w io.Writer, p palette, colHdr string, rangeW,
 	fmt.Fprintln(w, p.dim(title))
 	fmt.Fprintf(w, "%s  %s %s %s %s %s %s\n",
 		p.bold(wowHeader),
-		p.bold(padRight(colHdr, rangeW)), p.bold(padRight("Date", 10)),
-		p.bold(padLeft("Files", 5)), p.bold(padLeft("LOC", 6)),
-		p.bold(padLeft("Net", 7)), p.bold(padLeft("Err", 3)))
-	sepW := max(width, wowStripWidth+rangeW+38)
+		p.bold(padRight(colHdr, cols.rangeW)), p.bold(padRight("Date", 10)),
+		p.bold(padLeft("Files", cols.filesW)), p.bold(padLeft("LOC", cols.locW)),
+		p.bold(padLeft("Net", cols.netW)), p.bold(padLeft("Err", cols.errW)))
+	sepW := max(width, cols.lineWidth())
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", sepW)))
 	return sepW
 }
@@ -104,7 +134,7 @@ func livingFileCount(pt ReplayPoint) int {
 	return n
 }
 
-func formatChannelStrip(p palette, row [wowChannelCount][2]int, occupied [wowChannelCount]bool, maxMag int) string {
+func formatChannelStrip(p palette, row [wowChannelCount][2]int, occupied [wowChannelCount]bool, scaleCap int) string {
 	var strip strings.Builder
 	for c := 0; c < wowChannelCount; c++ {
 		if c > 0 {
@@ -118,7 +148,7 @@ func formatChannelStrip(p palette, row [wowChannelCount][2]int, occupied [wowCha
 			}
 			continue
 		}
-		strip.WriteString(renderHeatCell(p, row[c], maxMag))
+		strip.WriteString(renderHeatCell(p, row[c], scaleCap))
 	}
 	return strip.String()
 }
@@ -139,18 +169,26 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 	fmt.Fprintf(w, "Total  %s → %s files  ·  %s → %s prod LOC (%s net)  ·  errors %s\n",
 		formatInt(livingFileCount(first)), formatInt(livingFileCount(last)),
 		formatInt(first.ProdLOC), formatInt(last.ProdLOC), colorSignedDelta(p, net), errText)
+	if grid.maxMag > 0 {
+		fmt.Fprintln(w, p.dim(formatScaleLegend(grid)))
+	}
+	if !grid.zoomed {
+		fmt.Fprintln(w, p.dim("zoom: ratchet waterfall --step 1 --channels a-f"))
+	}
+}
+
+func formatScaleLegend(grid channelGrid) string {
 	chUnit := "ch"
 	if grid.zoomed {
 		chUnit = "sub-ch"
 	}
 	chLOC := max(1, int(math.Round(grid.chanWidth)))
-	if grid.maxMag > 0 {
-		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale A..Z + / a..z - / = rewrite (Z = %s LOC/%s, 1 %s = %s LOC)  ·  unchanged = ·",
-			formatInt(grid.maxMag), chUnit, chUnit, formatInt(chLOC))))
+	if grid.scaleCap < grid.maxMag {
+		return fmt.Sprintf("scale A..Z + / a..z - / = rewrite (Z = %s LOC/%s, +/- >Z max %s, 1 %s = %s LOC)  ·  unchanged = ·",
+			formatInt(grid.scaleCap), chUnit, formatInt(grid.maxMag), chUnit, formatInt(chLOC))
 	}
-	if !grid.zoomed {
-		fmt.Fprintln(w, p.dim("zoom: ratchet waterfall --step 1 --channels a-f"))
-	}
+	return fmt.Sprintf("scale A..Z + / a..z - / = rewrite (Z = %s LOC/%s, 1 %s = %s LOC)  ·  unchanged = ·",
+		formatInt(grid.scaleCap), chUnit, chUnit, formatInt(chLOC))
 }
 
 func renderZoomedFiles(w io.Writer, p palette, entries []channelFileEntry) {
@@ -192,18 +230,21 @@ func cellMagnitude(pair [2]int) int {
 	return added
 }
 
-func renderHeatCell(p palette, pair [2]int, maxMag int) string {
+func renderHeatCell(p palette, pair [2]int, scaleCap int) string {
 	mag := cellMagnitude(pair)
-	if mag == 0 || maxMag <= 0 {
+	if mag == 0 || scaleCap <= 0 {
 		return " "
 	}
+	net := pair[0] - pair[1]
+	if mag > scaleCap {
+		return renderOverflowCell(p, net)
+	}
 	idx := 0
-	if maxMag > 1 {
-		idx = int(math.Round(float64(mag-1) * float64(len(wowGrowDigits)-1) / float64(maxMag-1)))
+	if scaleCap > 1 {
+		idx = int(math.Round(float64(mag-1) * float64(len(wowGrowDigits)-1) / float64(scaleCap-1)))
 		idx = max(0, min(len(wowGrowDigits)-1, idx))
 	}
 	tier := (idx * 4) / len(wowGrowDigits)
-	net := pair[0] - pair[1]
 	switch {
 	case net > 0:
 		return p.wrap(heatGrowCode(tier), wowGrowDigits[idx:idx+1])
@@ -214,6 +255,17 @@ func renderHeatCell(p palette, pair [2]int, maxMag int) string {
 			return p.wrap("1;38;5;51", "=")
 		}
 		return p.wrap("38;5;81", "=")
+	}
+}
+
+func renderOverflowCell(p palette, net int) string {
+	switch {
+	case net > 0:
+		return p.wrap("1;38;5;196", "+")
+	case net < 0:
+		return p.wrap("1;38;5;46", "-")
+	default:
+		return p.wrap("1;38;5;51", "=")
 	}
 }
 
