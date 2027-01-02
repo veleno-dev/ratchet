@@ -138,7 +138,6 @@ func cmdScan(args []string) int {
 		Label:      scanRes.Label,
 		Report:     scanRes.Report,
 		Violations: scanRes.Violations,
-		Files:      scanRes.Files,
 		Config:     scanRes.Config,
 		FailOnWarn: *cf.failOnWarn,
 	}); err != nil {

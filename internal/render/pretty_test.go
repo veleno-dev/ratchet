@@ -12,25 +12,6 @@ import (
 
 func TestPretty_DiagnosticLayout(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	t.Setenv("COLUMNS", "92")
-	files := []model.SourceFile{
-		{
-			Path: "internal/analyze/analyze.go",
-			Data: []byte("package analyze\n\nfunc Analyze(x int) int {\n\tif x > 0 {\n\t\treturn x\n\t}\n\treturn 0\n}\n"),
-		},
-		{
-			Path: "internal/analyze/quality.go",
-			Data: []byte("package analyze\n\nfunc (e *em) add(a, b, c, d, f, g int) {}\n"),
-		},
-		{
-			Path: "internal/analyze/window_test.go",
-			Data: []byte("package analyze\n\nfunc TestVeryLongVerboseTestNameWithoutSplits(t *testing.T) {}\n"),
-		},
-		{
-			Path: "cmd/ratchet/main.go",
-			Data: []byte("package main\n\nfunc dup() {\n\ta := 1\n\tb := 2\n}\n"),
-		},
-	}
 	viols := []model.Violation{
 		{Rule: "func-complexity", Severity: model.SeverityError, Target: "internal/analyze/analyze.go:Analyze", File: "internal/analyze/analyze.go", Line: 3, Head: 22, Message: "Analyze has cognitive complexity 22 (max 18)"},
 		{Rule: "func-params", Severity: model.SeverityError, Target: "internal/analyze/quality.go:add", File: "internal/analyze/quality.go", Line: 3, Head: 6, Message: "add has 6 parameters (max 5)"},
@@ -40,19 +21,14 @@ func TestPretty_DiagnosticLayout(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := Scan(&buf, ScanInput{Format: "pretty", Label: ".", Violations: viols, Files: files, Config: config.Default()}); err != nil {
+	if err := Scan(&buf, ScanInput{Format: "pretty", Label: ".", Violations: viols, Config: config.Default()}); err != nil {
 		t.Fatalf("Scan pretty: %v", err)
 	}
 	out := buf.String()
 	for _, want := range []string{
 		`FAIL  internal/analyze/analyze.go:3: function "Analyze" is complex  [func-complexity]`,
-		"3 | func Analyze(x int) int {",
-		"|      ^^^^^^^",
-		"4 |   if x > 0 {",
 		`FAIL  internal/analyze/quality.go:3: function "add" has excess parameters  [func-params]`,
-		"|                 ^^^^^^^^^^^^^^^^^^^^^^",
 		"FAIL  internal/analyze/window_test.go:3: verbose test name  [test-name]",
-		"TestVeryLongVerboseTestNameWithoutSplits",
 		"FAIL  internal/lang/go_clones.go: excess imported symbols  [file-import-weight]",
 		"WARN  cmd/ratchet/main.go:4: duplicate block matches :1  [ast-clone]",
 		"FAIL  4 errors, 1 warning in 5 files",
@@ -61,8 +37,8 @@ func TestPretty_DiagnosticLayout(t *testing.T) {
 			t.Errorf("pretty scan missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "too ") {
-		t.Errorf("pretty scan must avoid 'too X' hedging:\n%s", out)
+	if strings.Contains(out, "too ") || strings.Contains(out, " | ") {
+		t.Errorf("pretty scan must be compact without 'too X' or code snippets:\n%s", out)
 	}
 	if strings.Index(out, "internal/analyze/analyze.go") > strings.Index(out, "cmd/ratchet/main.go") {
 		t.Errorf("errors must appear before warnings:\n%s", out)

@@ -14,8 +14,6 @@ import (
 
 type diagRenderOpts struct {
 	viols      []model.Violation
-	files      []model.SourceFile
-	sourceDir  string
 	failOnWarn bool
 	ctx        string
 }
@@ -33,7 +31,7 @@ var staticRuleHeadlines = map[string]string{
 
 func renderScanPretty(w io.Writer, in ScanInput, color bool) error {
 	renderDiagnostics(w, palette{color: color}, diagRenderOpts{
-		viols: in.Violations, files: in.Files, sourceDir: in.SourceDir, failOnWarn: in.FailOnWarn,
+		viols: in.Violations, failOnWarn: in.FailOnWarn,
 	})
 	return nil
 }
@@ -42,7 +40,7 @@ func renderDiffPretty(w io.Writer, in DiffInput, color bool) error {
 	p := palette{color: color}
 	ctx := fmt.Sprintf("%s → %s, prod LOC %s", in.BaseRef, in.HeadRef, colorSignedDelta(p, in.HeadReport.ProdLOC-in.BaseReport.ProdLOC))
 	renderDiagnostics(w, p, diagRenderOpts{
-		viols: in.Violations, files: in.Files, sourceDir: in.SourceDir, failOnWarn: in.FailOnWarn, ctx: ctx,
+		viols: in.Violations, failOnWarn: in.FailOnWarn, ctx: ctx,
 	})
 	return nil
 }
@@ -55,7 +53,7 @@ func renderWindowPretty(w io.Writer, scope string, in WindowInput, color bool) e
 		fmt.Fprintln(w, p.dim("note: "+rep.PRNote))
 	}
 	renderDiagnostics(w, p, diagRenderOpts{
-		viols: rep.Violations, files: in.Files, sourceDir: in.SourceDir, failOnWarn: in.FailOnWarn, ctx: ctx,
+		viols: rep.Violations, failOnWarn: in.FailOnWarn, ctx: ctx,
 	})
 	return nil
 }
@@ -73,16 +71,8 @@ func renderDiagnostics(w io.Writer, p palette, opts diagRenderOpts) {
 	slices.SortStableFunc(ordered, func(a, b model.Violation) int {
 		return cmp.Or(compareBoolDesc(!a.IsWarning(), !b.IsWarning()), cmp.Compare(violationFileKey(a), violationFileKey(b)), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Rule, b.Rule))
 	})
-	store := newSnippetStore(opts.files, opts.sourceDir)
-	width := termWidth(w)
-	prevSnippet := false
-	for i, v := range ordered {
-		hasSnippet := store.hasLine(v)
-		if i > 0 && (prevSnippet || hasSnippet) {
-			fmt.Fprintln(w)
-		}
-		writeDiagnostic(w, p, v, store, width)
-		prevSnippet = hasSnippet
+	for _, v := range ordered {
+		writeDiagnostic(w, p, v)
 	}
 	fmt.Fprintln(w)
 	writeDiagFooter(w, p, ordered, opts.failOnWarn, opts.ctx)
@@ -98,7 +88,7 @@ func compareBoolDesc(a, b bool) int {
 	return 1
 }
 
-func writeDiagnostic(w io.Writer, p palette, v model.Violation, store *snippetStore, width int) {
+func writeDiagnostic(w io.Writer, p palette, v model.Violation) {
 	sev := p.boldRed("FAIL")
 	if v.IsWarning() {
 		sev = p.yellow("WARN")
@@ -108,27 +98,6 @@ func writeDiagnostic(w io.Writer, p palette, v model.Violation, store *snippetSt
 		loc += ":" + strconv.Itoa(v.Line)
 	}
 	fmt.Fprintf(w, "%s  %s %s  %s\n", sev, p.boldCyan(loc+":"), diagnosticHeadline(v), p.dim("["+v.Rule+"]"))
-	if !store.hasLine(v) {
-		return
-	}
-	lines := store.lines(v.File)
-	endLine := min(len(lines), v.Line+snippetLineCount(v.Rule)-1)
-	gutterW := snippetGutterWidth(endLine)
-	maxCodeW := max(24, width-gutterW-5)
-	first := formatCodeLine(lines[v.Line-1], maxCodeW)
-	fmt.Fprintf(w, "  %s %s %s\n", p.dim(padLeft(strconv.Itoa(v.Line), gutterW)), p.dim("|"), first)
-	if start, length := underlineSpan(v, first); length > 0 {
-		carets := strings.Repeat("^", length)
-		if v.IsWarning() {
-			carets = p.yellow(carets)
-		} else {
-			carets = p.boldRed(carets)
-		}
-		fmt.Fprintf(w, "  %s %s %s%s\n", strings.Repeat(" ", gutterW), p.dim("|"), strings.Repeat(" ", start), carets)
-	}
-	for ln := v.Line + 1; ln <= endLine; ln++ {
-		fmt.Fprintf(w, "  %s %s %s\n", p.dim(padLeft(strconv.Itoa(ln), gutterW)), p.dim("|"), p.dim(formatCodeLine(lines[ln-1], maxCodeW)))
-	}
 }
 
 func writeDiagFooter(w io.Writer, p palette, viols []model.Violation, failOnWarn bool, ctx string) {

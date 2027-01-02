@@ -24,7 +24,6 @@ type ScanResult struct {
 	Config     config.Config
 	Report     model.Report
 	Violations []model.Violation
-	Files      []model.SourceFile
 }
 
 func EvalScan(opts ScanOpts) (ScanResult, error) {
@@ -51,7 +50,6 @@ func EvalScan(opts ScanOpts) (ScanResult, error) {
 		Config:     cfg,
 		Report:     rep,
 		Violations: viols,
-		Files:      files,
 	}, nil
 }
 
@@ -174,7 +172,6 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 		Format:     opts.Format,
 		Report:     wrep,
 		FailOnWarn: opts.FailOnWarn,
-		SourceDir:  opts.Dir,
 	}); err != nil {
 		return 2, err
 	}
