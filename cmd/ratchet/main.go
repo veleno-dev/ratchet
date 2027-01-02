@@ -1,17 +1,16 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/veleno-dev/ratchet/internal/model"
 	"github.com/veleno-dev/ratchet/internal/render"
 	"github.com/veleno-dev/ratchet/internal/run"
+	"github.com/veleno-dev/ratchet/internal/setup"
 	"github.com/veleno-dev/ratchet/internal/ui"
 )
 
@@ -28,6 +27,8 @@ func main() {
 	switch os.Args[1] {
 	case "ui", "serve":
 		os.Exit(cmdUI(os.Args[2:]))
+	case "setup", "init":
+		os.Exit(cmdSetup(os.Args[2:]))
 	case "scan":
 		os.Exit(cmdScan(os.Args[2:]))
 	case "diff":
@@ -67,6 +68,7 @@ Checks (CLI / CI):
   ratchet window [dir]          Sliding-window bloat watchdog (--commits 15 | --since 14d)
 
 History & contracts:
+  ratchet setup [dir]           Auto-detect tracked git files and install linters + CI
   ratchet replay [dir]          Sample git history for velocity, deletion %%, and trends
   ratchet chart <a.json ...>    Compare replay JSON files in a standalone HTML chart
   ratchet digest [dir]          Print, --write, or --check AGENTS.md contract block
@@ -225,37 +227,7 @@ func cmdChart(args []string) int {
 	fs := flag.NewFlagSet("chart", flag.ExitOnError)
 	outPath := fs.String("out", "", "output HTML file (default: stdout)")
 	fs.Parse(args)
-	if fs.NArg() == 0 {
-		return die(fmt.Errorf("chart: provide at least one replay JSON file"))
-	}
-	results := make([]render.ReplayResult, 0, fs.NArg())
-	for _, p := range fs.Args() {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return die(err)
-		}
-		var res render.ReplayResult
-		if err := json.Unmarshal(raw, &res); err != nil {
-			return die(fmt.Errorf("chart: parse %s: %w", p, err))
-		}
-		if strings.TrimSpace(res.Repo) == "" {
-			res.Repo = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
-		}
-		if res.MAWindow == 0 && len(res.Points) >= 2 {
-			render.ComputeReplayTrends(&res, 3)
-		}
-		results = append(results, res)
-	}
-	var w io.Writer = os.Stdout
-	if *outPath != "" {
-		f, err := os.Create(*outPath)
-		if err != nil {
-			return die(err)
-		}
-		defer f.Close()
-		w = f
-	}
-	if err := render.RenderChartHTML(w, results); err != nil {
+	if err := run.Chart(os.Stdout, *outPath, fs.Args()); err != nil {
 		return die(err)
 	}
 	return 0
@@ -277,4 +249,34 @@ func cmdDigest(args []string) int {
 		return die(err)
 	}
 	return code
+}
+
+func cmdSetup(args []string) int {
+	fs := flag.NewFlagSet("setup", flag.ExitOnError)
+	yes := fs.Bool("yes", false, "accept detected defaults without prompting")
+	yesShort := fs.Bool("y", false, "shorthand for --yes")
+	dryRun := fs.Bool("dry-run", false, "preview planned files without writing")
+	force := fs.Bool("force", false, "overwrite existing files that differ")
+	onlyCSV := fs.String("only", "", "comma-separated linter IDs to install")
+	fs.Parse(args)
+	var only []string
+	if strings.TrimSpace(*onlyCSV) != "" {
+		only = strings.Split(*onlyCSV, ",")
+	}
+	res, err := setup.Run(setup.Options{
+		Dir:         targetDir(fs),
+		Version:     version,
+		Yes:         *yes || *yesShort,
+		DryRun:      *dryRun,
+		Force:       *force,
+		Only:        only,
+		Interactive: setup.IsTerminal(),
+		In:          os.Stdin,
+		Out:         os.Stdout,
+	})
+	if err != nil {
+		return die(err)
+	}
+	setup.RenderSummary(os.Stdout, res)
+	return 0
 }
