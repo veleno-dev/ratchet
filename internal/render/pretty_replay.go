@@ -145,7 +145,7 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 	}
 	chLOC := max(1, int(math.Round(grid.chanWidth)))
 	if grid.maxMag > 0 {
-		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale A..Z (+) / a..z (-)  ·  Z = %s LOC/%s (1 %s = %s LOC)  ·  unchanged = ·  ·  cyan = rewrite",
+		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale A..Z + / a..z - / = rewrite (Z = %s LOC/%s, 1 %s = %s LOC)  ·  unchanged = ·",
 			formatInt(grid.maxMag), chUnit, chUnit, formatInt(chLOC))))
 	}
 	if !grid.zoomed {
@@ -210,11 +210,10 @@ func renderHeatCell(p palette, pair [2]int, maxMag int) string {
 	case net < 0:
 		return p.wrap(heatShrinkCode(tier), wowShrinkDigits[idx:idx+1])
 	default:
-		ch := wowGrowDigits[idx : idx+1]
 		if tier >= 2 {
-			return p.wrap("1;38;5;51", ch)
+			return p.wrap("1;38;5;51", "=")
 		}
-		return p.wrap("38;5;81", ch)
+		return p.wrap("38;5;81", "=")
 	}
 }
 
