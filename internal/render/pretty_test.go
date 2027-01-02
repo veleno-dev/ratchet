@@ -285,7 +285,13 @@ func TestWaterfall_P95OverflowAndWideCols(t *testing.T) {
 		{ProdLOC: 241586, Errors: 4943, FileLOC: map[string]int{"a.go": 241586}},
 		{ProdLOC: 251586, NetLOC: 10000, Errors: 4943, FileLOC: map[string]int{"a.go": 251586}},
 	}, 11)
-	if cols.locW != 7 || cols.errW != 4 || cols.netW != 7 {
+	if cols.locW != 7 || cols.errW != 5 || cols.netW != 7 {
 		t.Errorf("unexpected wide col widths: %+v", cols)
+	}
+	if got := colorErrorCount(palette{color: false}, 4943, cols.errW); got != "4,943" {
+		t.Errorf("colorErrorCount(4943) = %q, want 4,943", got)
+	}
+	if got := replayBadge(ReplayResult{Points: []ReplayPoint{{Errors: 4943}}}); got != "FAIL · 4,943 errors" {
+		t.Errorf("replayBadge(4943) = %q, want FAIL · 4,943 errors", got)
 	}
 }

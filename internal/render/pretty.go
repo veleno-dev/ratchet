@@ -85,7 +85,7 @@ func writeDiagFooter(w io.Writer, p palette, viols []model.Violation, ctx string
 		seen[violationFileKey(v)] = true
 	}
 	n := len(viols)
-	line := fmt.Sprintf("%s  %d %s in %d %s", p.boldRed("FAIL"), n, pluralWord(n, "error", "errors"), len(seen), pluralWord(len(seen), "file", "files"))
+	line := fmt.Sprintf("%s  %s %s in %s %s", p.boldRed("FAIL"), formatInt(n), pluralWord(n, "error", "errors"), formatInt(len(seen)), pluralWord(len(seen), "file", "files"))
 	if ctx != "" {
 		line += "  " + p.dim("("+ctx+")")
 	}

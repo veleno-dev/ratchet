@@ -39,7 +39,7 @@ func writeSummaryHeader(w io.Writer, p palette, viols []model.Violation, ctx str
 		status = p.boldRed("FAIL")
 	}
 	n := len(viols)
-	header := fmt.Sprintf("%s  %d %s", status, n, pluralWord(n, "error", "errors"))
+	header := fmt.Sprintf("%s  %s %s", status, formatInt(n), pluralWord(n, "error", "errors"))
 	if ctx != "" {
 		header += "  " + p.dim("("+ctx+")")
 	}
