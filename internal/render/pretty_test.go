@@ -178,7 +178,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 		t.Fatalf("Replay heatmap pretty: %v", err)
 	}
 	hOut := heatBuf.String()
-	for _, want := range []string{wowHeaderTop, wowHeaderBot, "Z", "scale 1..Z", "zoom: ratchet replay", "errors 4 → 2"} {
+	for _, want := range []string{wowHeaderTop, wowHeaderBot, strings.Repeat(".", 34) + strings.Repeat(" ", 16), "Z", "scale 1..Z", ". unchanged", "zoom: ratchet replay", "errors 4 → 2"} {
 		if !strings.Contains(hOut, want) {
 			t.Errorf("replay channel printout missing %q:\n%s", want, hOut)
 		}
