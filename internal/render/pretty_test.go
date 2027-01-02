@@ -166,24 +166,34 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 
 	var heatBuf bytes.Buffer
 	heat := ReplayResult{
-		Repo: "ratchet",
+		Repo:      "ratchet",
+		FileOrder: []string{"a.go", "b.go", "c.go"},
 		Points: []ReplayPoint{
-			{Index: 1, Date: "2027-01-01", ProdLOC: 1000, Errors: 4, DirLOC: map[string]int{"internal/lang": 800, "internal/ui": 200}},
-			{Index: 2, Date: "2027-01-02", ProdLOC: 1000, Errors: 4, DirLOC: map[string]int{"internal/lang": 800, "internal/ui": 200}, DirDelta: map[string][2]int{"internal/lang": {500, 500}}},
-			{Index: 3, Date: "2027-01-03", ProdLOC: 2000, Errors: 2, DirLOC: map[string]int{"internal/lang": 1800, "internal/ui": 200}, DirDelta: map[string][2]int{"internal/lang": {1000, 0}}},
+			{Index: 1, Date: "2027-01-01", ProdLOC: 500, Errors: 4, FileLOC: map[string]int{"a.go": 250, "b.go": 250}},
+			{Index: 2, Date: "2027-01-02", ProdLOC: 500, Errors: 4, FileLOC: map[string]int{"a.go": 250, "b.go": 250}, FileDelta: map[string][2]int{"a.go": {100, 100}}},
+			{Index: 3, Date: "2027-01-03", ProdLOC: 750, NetLOC: 250, Errors: 2, FileLOC: map[string]int{"b.go": 250, "c.go": 500}, FileDelta: map[string][2]int{"a.go": {0, 250}, "c.go": {500, 0}}},
 		},
 	}
 	if err := Replay(&heatBuf, "pretty", heat); err != nil {
 		t.Fatalf("Replay heatmap pretty: %v", err)
 	}
 	hOut := heatBuf.String()
-	for _, want := range []string{"internal/lang", "internal/ui", "Z", "scale 1..Z (Z = 1,000 LOC)", "errors 4 → 2"} {
+	for _, want := range []string{wowHeaderTop, wowHeaderBot, "Z", "scale 1..Z", "zoom: ratchet replay", "errors 4 → 2"} {
 		if !strings.Contains(hOut, want) {
-			t.Errorf("replay heatmap missing %q:\n%s", want, hOut)
+			t.Errorf("replay channel printout missing %q:\n%s", want, hOut)
 		}
 	}
-	if strings.Contains(hOut, "end_vel") || strings.Contains(hOut, "peak_accel") || strings.Contains(hOut, "in-place") {
-		t.Errorf("replay heatmap leaked old jargon:\n%s", hOut)
+
+	heat.ChannelRange = [2]int{1, 20}
+	var zoomBuf bytes.Buffer
+	if err := Replay(&zoomBuf, "pretty", heat); err != nil {
+		t.Fatalf("Replay zoomed pretty: %v", err)
+	}
+	zOut := zoomBuf.String()
+	for _, want := range []string{"CHANNELS 01..20 → 50 SUB-CHANNELS", "Files in channel range (head)", "b.go"} {
+		if !strings.Contains(zOut, want) {
+			t.Errorf("replay zoom printout missing %q:\n%s", want, zOut)
+		}
 	}
 }
 

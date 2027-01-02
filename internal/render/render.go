@@ -37,8 +37,8 @@ type ReplayPoint struct {
 	Parallels    int               `json:"parallels"`
 	Unwired      int               `json:"unwired"`
 	Errors       int               `json:"errors,omitempty"`
-	DirLOC       map[string]int    `json:"dir_loc,omitempty"`
-	DirDelta     map[string][2]int `json:"dir_delta,omitempty"`
+	FileLOC      map[string]int    `json:"file_loc,omitempty"`
+	FileDelta    map[string][2]int `json:"file_delta,omitempty"`
 	FrozenLOC    int               `json:"frozen_loc,omitempty"`
 	Status       string            `json:"status,omitempty"`
 	BaseSHA      string            `json:"base_sha,omitempty"`
@@ -57,6 +57,8 @@ type ReplayResult struct {
 	Repo             string            `json:"repo,omitempty"`
 	Ref              string            `json:"ref,omitempty"`
 	MAWindow         int               `json:"ma_window,omitempty"`
+	FileOrder        []string          `json:"file_order,omitempty"`
+	ChannelRange     [2]int            `json:"channel_range,omitempty"`
 	Points           []ReplayPoint     `json:"points"`
 	TotalAdded       int               `json:"total_added"`
 	TotalDeleted     int               `json:"total_deleted"`
