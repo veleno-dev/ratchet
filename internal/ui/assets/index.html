@@ -12,7 +12,10 @@
     <div class="topbar-left">
       <a class="wordmark" href="#overview" data-nav="overview">ratchet</a>
       <span class="sep">/</span>
-      <span class="repo-name" id="repo-name">loading…</span>
+      <button type="button" class="repo-picker-btn" id="repo-picker-btn" title="Switch repository (g)">
+        <span class="repo-name" id="repo-name">loading…</span>
+        <span class="repo-caret">▾</span>
+      </button>
       <span class="repo-ref" id="repo-ref"></span>
     </div>
     <div class="topbar-right">
@@ -42,9 +45,9 @@
           <span class="nav-label"><kbd>4</kbd> Window</span>
           <span class="nav-count" id="cnt-window"></span>
         </button>
-        <button type="button" class="nav-item" data-view="history">
-          <span class="nav-label"><kbd>5</kbd> History</span>
-          <span class="nav-count" id="cnt-history"></span>
+        <button type="button" class="nav-item" data-view="waterfall">
+          <span class="nav-label"><kbd>5</kbd> Waterfall</span>
+          <span class="nav-count" id="cnt-waterfall"></span>
         </button>
         <button type="button" class="nav-item" data-view="rules">
           <span class="nav-label"><kbd>6</kbd> Rules &amp; Caps</span>
@@ -78,6 +81,22 @@
   <div class="drawer-body" id="drawer-body"></div>
 </aside>
 
+<div class="modal-backdrop" id="repo-modal" aria-hidden="true">
+  <div class="modal repo-modal" role="dialog" aria-label="Switch repository">
+    <div class="modal-head">
+      <div class="repo-modal-tabs">
+        <button type="button" class="btn active" id="repo-tab-list">Repos</button>
+        <button type="button" class="btn" id="repo-tab-browse">Browse folders</button>
+      </div>
+      <button type="button" class="btn" id="repo-close">Esc</button>
+    </div>
+    <div class="repo-modal-search">
+      <input class="input" id="repo-search" type="search" placeholder="Filter repos or paste path (Enter to open)…" autocomplete="off">
+    </div>
+    <div class="repo-modal-body" id="repo-modal-body"></div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="keys-modal" aria-hidden="true">
   <div class="modal" role="dialog" aria-label="Keyboard shortcuts">
     <div class="modal-head">
@@ -85,11 +104,12 @@
       <button type="button" class="btn" id="keys-close">Esc</button>
     </div>
     <dl class="shortcut-list">
-      <div><dt><kbd>1</kbd> – <kbd>6</kbd></dt><dd>Switch views (Overview, Findings, PR Diff, Window, History, Rules)</dd></div>
+      <div><dt><kbd>1</kbd> – <kbd>6</kbd></dt><dd>Switch views (Overview, Findings, PR Diff, Window, Waterfall, Rules)</dd></div>
+      <div><dt><kbd>g</kbd></dt><dd>Switch or browse repository</dd></div>
       <div><dt><kbd>/</kbd></dt><dd>Focus search filter in current view</dd></div>
       <div><dt><kbd>r</kbd></dt><dd>Rescan repository and refresh active view</dd></div>
       <div><dt><kbd>t</kbd></dt><dd>Toggle dark / light graphite theme</dd></div>
-      <div><dt><kbd>Esc</kbd></dt><dd>Close inspection drawer or shortcut dialog</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>Close drawer / dialog or reset waterfall zoom</dd></div>
     </dl>
   </div>
 </div>

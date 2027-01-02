@@ -1,22 +1,26 @@
 import { esc, fetchJSON, fmtInt, passTag, sevTag } from "./format.js";
 import { renderFindings, renderOverview } from "./overview.js";
 import { renderDiffView, renderWindowView } from "./diff_window.js";
-import { renderHistoryView, renderRulesView } from "./history_rules.js";
+import { renderRulesView } from "./rules.js";
+import { renderWaterfallView } from "./waterfall.js";
+import { initRepoPicker } from "./repo_picker.js";
 
-const VIEWS = ["overview", "findings", "diff", "window", "history", "rules"];
+const VIEWS = ["overview", "findings", "diff", "window", "waterfall", "rules"];
+const REPO_STORAGE_KEY = "ratchet-active-repo";
 
 const state = {
+  dir: resolveInitialDir(),
   view: "overview",
   overview: null,
   diff: null,
   window: null,
-  replay: null,
+  waterfall: null,
   rules: null,
   findingFilter: { level: "all", rule: "", query: "" },
   rulesFilter: { scope: "", query: "" },
   diffOpts: { base: "" },
   windowOpts: { mode: "commits:15" },
-  replayOpts: { step: 0, limit: 80 },
+  waterfallOpts: { step: 0, limit: 100, channels: "" },
 };
 
 const els = {
@@ -35,16 +39,56 @@ const els = {
   toast: document.getElementById("toast"),
 };
 
+let repoPicker = null;
+
 init();
+
+function resolveInitialDir() {
+  const params = new URLSearchParams(window.location.search);
+  const fromURL = (params.get("repo") || "").trim();
+  if (fromURL) return fromURL;
+  return (localStorage.getItem(REPO_STORAGE_KEY) || "").trim();
+}
+
+function apiURL(endpoint) {
+  if (!state.dir) return endpoint;
+  const sep = endpoint.indexOf("?") >= 0 ? "&" : "?";
+  return endpoint + sep + "dir=" + encodeURIComponent(state.dir);
+}
 
 function init() {
   initTheme();
+  repoPicker = initRepoPicker({
+    getCurrentDir: () => (state.overview ? state.overview.meta.path : state.dir),
+    onSelect: selectRepo,
+  });
   bindChrome();
   bindKeys();
   const hashView = window.location.hash.replace(/^#/, "");
-  if (VIEWS.indexOf(hashView) >= 0) {
+  if (hashView === "history") {
+    state.view = "waterfall";
+  } else if (VIEWS.indexOf(hashView) >= 0) {
     state.view = hashView;
   }
+  loadOverview(true);
+}
+
+function selectRepo(path) {
+  state.dir = path;
+  localStorage.setItem(REPO_STORAGE_KEY, path);
+  const url = new URL(window.location.href);
+  url.searchParams.set("repo", path);
+  window.history.replaceState(null, "", url.toString());
+  state.overview = null;
+  state.diff = null;
+  state.window = null;
+  state.waterfall = null;
+  state.rules = null;
+  state.diffOpts.base = "";
+  state.waterfallOpts.channels = "";
+  setCount("cnt-diff", 0);
+  setCount("cnt-window", 0);
+  els.root.innerHTML = '<div class="loading-row">Scanning repository…</div>';
   loadOverview(true);
 }
 
@@ -69,17 +113,14 @@ function bindChrome() {
     event.preventDefault();
     switchView("overview");
   };
+  document.getElementById("repo-picker-btn").onclick = () => repoPicker.open();
   document.getElementById("rescan-btn").onclick = rescanAll;
   els.themeBtn.onclick = function onThemeToggle() {
     applyTheme(document.documentElement.dataset.theme !== "light");
   };
-  document.getElementById("keys-btn").onclick = function onOpenKeys() {
-    setModalOpen(true);
-  };
-  document.getElementById("keys-close").onclick = function onCloseKeys() {
-    setModalOpen(false);
-  };
-  els.keysModal.onclick = function onModalBackdrop(event) {
+  document.getElementById("keys-btn").onclick = () => setModalOpen(true);
+  document.getElementById("keys-close").onclick = () => setModalOpen(false);
+  els.keysModal.onclick = event => {
     if (event.target === els.keysModal) setModalOpen(false);
   };
   document.getElementById("drawer-close").onclick = closeDrawer;
@@ -89,13 +130,17 @@ function bindChrome() {
 function bindKeys() {
   document.addEventListener("keydown", function onKeyDown(event) {
     if (event.key === "Escape") {
-      closeDrawer();
-      setModalOpen(false);
+      handleEscape();
       return;
     }
     if (isTypingTarget(event.target)) return;
     if (event.key >= "1" && event.key <= "6") {
       switchView(VIEWS[Number(event.key) - 1]);
+      return;
+    }
+    if (event.key === "g") {
+      event.preventDefault();
+      repoPicker.open();
       return;
     }
     if (event.key === "/") {
@@ -110,6 +155,25 @@ function bindKeys() {
     if (event.key === "t") applyTheme(document.documentElement.dataset.theme !== "light");
     if (event.key === "?") setModalOpen(!els.keysModal.classList.contains("open"));
   });
+}
+
+function handleEscape() {
+  if (els.drawer.classList.contains("open")) {
+    closeDrawer();
+    return;
+  }
+  if (repoPicker && repoPicker.isOpen()) {
+    repoPicker.close();
+    return;
+  }
+  if (els.keysModal.classList.contains("open")) {
+    setModalOpen(false);
+    return;
+  }
+  if (state.view === "waterfall" && state.waterfallOpts.channels) {
+    state.waterfallOpts.channels = "";
+    loadWaterfall();
+  }
 }
 
 function isTypingTarget(node) {
@@ -136,7 +200,7 @@ function updateNavActive() {
 async function rescanAll() {
   state.diff = null;
   state.window = null;
-  state.replay = null;
+  state.waterfall = null;
   state.rules = null;
   await loadOverview(false);
   showToast("Rescanned working tree");
@@ -144,7 +208,7 @@ async function rescanAll() {
 
 async function loadOverview(initial) {
   try {
-    state.overview = await fetchJSON("/api/overview");
+    state.overview = await fetchJSON(apiURL("/api/overview"));
     if (!state.diffOpts.base && state.overview.meta.default_base) {
       state.diffOpts.base = state.overview.meta.default_base;
     }
@@ -152,13 +216,22 @@ async function loadOverview(initial) {
     updateNavActive();
     renderCurrentView();
   } catch (err) {
+    if (state.dir) {
+      state.dir = "";
+      localStorage.removeItem(REPO_STORAGE_KEY);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("repo");
+      window.history.replaceState(null, "", url.toString());
+      loadOverview(initial);
+      return;
+    }
     els.root.innerHTML = '<div class="error-banner">' + esc(err.message) + "</div>";
   }
-  if (initial) document.title = "ratchet · " + (state.overview ? state.overview.meta.name : "");
 }
 
 function syncChrome(data) {
   const meta = data.meta;
+  document.title = "ratchet · " + meta.name;
   els.repoName.textContent = meta.name;
   els.repoRef.textContent = meta.is_git ? "@ " + meta.branch + " (" + meta.head_sha + ")" : "non-git directory";
   els.topStatus.innerHTML = passTag(data.pass);
@@ -178,6 +251,8 @@ function setCount(id, val) {
 
 function renderCurrentView() {
   if (!state.overview) return;
+  const oldPanel = els.root.querySelector("#wf-panel");
+  if (oldPanel && oldPanel._cleanupMouseUp) oldPanel._cleanupMouseUp();
   const meta = state.overview.meta;
   const common = {
     openFile: (path, line) => openCodeDrawer(path, line, null),
@@ -189,7 +264,7 @@ function renderCurrentView() {
     rerender: renderCurrentView,
     reloadDiff: () => loadDiff(),
     reloadWindow: () => loadWindow(),
-    reloadReplay: () => loadReplay(),
+    reloadWaterfall: () => loadWaterfall(),
     copyText: copyToClipboard,
   };
   switch (state.view) {
@@ -207,9 +282,9 @@ function renderCurrentView() {
       renderWindowView(els.root, meta, state.window, state.windowOpts, common);
       if (!state.window) loadWindow();
       return;
-    case "history":
-      renderHistoryView(els.root, meta, state.replay, state.replayOpts, common);
-      if (!state.replay) loadReplay();
+    case "waterfall":
+      renderWaterfallView(els.root, meta, state.waterfall, state.waterfallOpts, common);
+      if (!state.waterfall) loadWaterfall();
       return;
     case "rules":
       if (!state.rules) {
@@ -224,7 +299,7 @@ function renderCurrentView() {
 async function loadDiff() {
   const base = encodeURIComponent(state.diffOpts.base || "");
   try {
-    state.diff = await fetchJSON("/api/diff?base=" + base);
+    state.diff = await fetchJSON(apiURL("/api/diff?base=" + base));
     setCount("cnt-diff", state.diff.errors);
     if (state.view === "diff") renderCurrentView();
   } catch (err) {
@@ -236,7 +311,7 @@ async function loadWindow() {
   const [kind, val] = state.windowOpts.mode.split(":");
   const qs = kind === "since" ? "since=" + encodeURIComponent(val) : "commits=" + encodeURIComponent(val);
   try {
-    state.window = await fetchJSON("/api/window?" + qs);
+    state.window = await fetchJSON(apiURL("/api/window?" + qs));
     setCount("cnt-window", state.window.errors);
     if (state.view === "window") renderCurrentView();
   } catch (err) {
@@ -244,19 +319,22 @@ async function loadWindow() {
   }
 }
 
-async function loadReplay() {
-  const qs = "step=" + state.replayOpts.step + "&limit=" + state.replayOpts.limit + "&check=window";
+async function loadWaterfall() {
+  const qs =
+    "step=" + state.waterfallOpts.step +
+    "&limit=" + state.waterfallOpts.limit +
+    (state.waterfallOpts.channels ? "&channels=" + encodeURIComponent(state.waterfallOpts.channels) : "");
   try {
-    state.replay = await fetchJSON("/api/replay?" + qs);
-    if (state.view === "history") renderCurrentView();
+    state.waterfall = await fetchJSON(apiURL("/api/waterfall?" + qs));
+    if (state.view === "waterfall") renderCurrentView();
   } catch (err) {
-    if (state.view === "history") els.root.innerHTML = '<div class="error-banner">' + esc(err.message) + "</div>";
+    if (state.view === "waterfall") els.root.innerHTML = '<div class="error-banner">' + esc(err.message) + "</div>";
   }
 }
 
 async function loadRules() {
   try {
-    state.rules = await fetchJSON("/api/rules");
+    state.rules = await fetchJSON(apiURL("/api/rules"));
     if (state.view === "rules") renderCurrentView();
   } catch (err) {
     if (state.view === "rules") els.root.innerHTML = '<div class="error-banner">' + esc(err.message) + "</div>";
@@ -271,9 +349,9 @@ async function openCodeDrawer(filePath, line, violation) {
   els.drawerBackdrop.classList.add("open");
   els.drawer.setAttribute("aria-hidden", "false");
   let snippetHTML = "";
-  if (filePath && filePath.indexOf("/") >= 0 || (filePath && filePath.indexOf(".") >= 0)) {
+  if ((filePath && filePath.indexOf("/") >= 0) || (filePath && filePath.indexOf(".") >= 0)) {
     try {
-      const snip = await fetchJSON("/api/file?path=" + encodeURIComponent(filePath) + "&line=" + (line || 1));
+      const snip = await fetchJSON(apiURL("/api/file?path=" + encodeURIComponent(filePath) + "&line=" + (line || 1)));
       snippetHTML = renderSnippet(snip);
     } catch (err) {
       snippetHTML = '<div class="empty-state">' + esc(err.message) + "</div>";
@@ -284,9 +362,7 @@ async function openCodeDrawer(filePath, line, violation) {
   const copyWaiver = els.drawerBody.querySelector("#copy-waiver");
   if (copyWaiver && violation) {
     copyWaiver.onclick = function onCopyWaiver() {
-      const ruleVal = JSON.stringify(violation.rule || "");
-      const targetVal = JSON.stringify(violation.target || "");
-      const yaml = "waivers:\n  - rule: " + ruleVal + "\n    target: " + targetVal + "\n    reason: \"TODO: explain why\"";
+      const yaml = "waivers:\n  - rule: " + JSON.stringify(violation.rule || "") + "\n    target: " + JSON.stringify(violation.target || "") + "\n    reason: \"TODO: explain why\"";
       copyToClipboard(yaml, "Waiver YAML copied");
     };
   }

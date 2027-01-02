@@ -231,42 +231,23 @@ func cellMagnitude(pair [2]int) int {
 }
 
 func renderHeatCell(p palette, pair [2]int, scaleCap int) string {
-	mag := cellMagnitude(pair)
-	if mag == 0 || scaleCap <= 0 {
-		return " "
-	}
-	net := pair[0] - pair[1]
-	if mag > scaleCap {
-		return renderOverflowCell(p, net)
-	}
-	idx := 0
-	if scaleCap > 1 {
-		ratio := (math.Sqrt(float64(mag)) - 1) / (math.Sqrt(float64(scaleCap)) - 1)
-		idx = int(math.Round(ratio * float64(len(wowGrowDigits)-1)))
-		idx = max(0, min(len(wowGrowDigits)-1, idx))
-	}
-	tier := (idx * 4) / len(wowGrowDigits)
-	switch {
-	case net > 0:
-		return p.wrap(heatGrowCode(tier), wowGrowDigits[idx:idx+1])
-	case net < 0:
-		return p.wrap(heatShrinkCode(tier), wowShrinkDigits[idx:idx+1])
-	default:
-		if tier >= 2 {
-			return p.wrap("1;38;5;51", "=")
+	cell := buildWaterfallCell(pair, false, scaleCap)
+	switch cell.Kind {
+	case "grow":
+		return p.wrap(heatGrowCode(cell.Tier), cell.Ch)
+	case "shrink":
+		return p.wrap(heatShrinkCode(cell.Tier), cell.Ch)
+	case "over-grow":
+		return p.wrap("1;38;5;196", cell.Ch)
+	case "over-shrink":
+		return p.wrap("1;38;5;46", cell.Ch)
+	case "rewrite":
+		if cell.Tier >= 2 {
+			return p.wrap("1;38;5;51", cell.Ch)
 		}
-		return p.wrap("38;5;81", "=")
-	}
-}
-
-func renderOverflowCell(p palette, net int) string {
-	switch {
-	case net > 0:
-		return p.wrap("1;38;5;196", "+")
-	case net < 0:
-		return p.wrap("1;38;5;46", "-")
+		return p.wrap("38;5;81", cell.Ch)
 	default:
-		return p.wrap("1;38;5;51", "=")
+		return " "
 	}
 }
 

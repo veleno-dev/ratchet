@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,9 +12,11 @@ import (
 	"testing"
 )
 
-func initTestRepo(t *testing.T) string {
+func initTestRepoAt(t *testing.T, dir string) string {
 	t.Helper()
-	dir := t.TempDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
+	}
 	mustGit(t, dir, "init", "-b", "main")
 	mustGit(t, dir, "config", "user.email", "test@example.com")
 	mustGit(t, dir, "config", "user.name", "Tester")
@@ -25,6 +28,11 @@ func initTestRepo(t *testing.T) string {
 	mustGit(t, dir, "add", ".")
 	mustGit(t, dir, "commit", "-m", "update")
 	return dir
+}
+
+func initTestRepo(t *testing.T) string {
+	t.Helper()
+	return initTestRepoAt(t, t.TempDir())
 }
 
 func mustGit(t *testing.T, dir string, args ...string) {
@@ -49,6 +57,7 @@ func newTestRequest(method, target string) *http.Request {
 }
 
 func TestHandler_ServesAssetsAndEndpoints(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	dir := initTestRepo(t)
 	handler, err := NewHandler(Options{Dir: dir, Version: "0.11.0"})
 	if err != nil {
@@ -65,7 +74,9 @@ func TestHandler_ServesAssetsAndEndpoints(t *testing.T) {
 		{name: "overview", path: "/api/overview", wantSubstr: "\"prod_loc\""},
 		{name: "diff", path: "/api/diff?base=HEAD~1", wantSubstr: "\"base_ref\""},
 		{name: "window", path: "/api/window?commits=5", wantSubstr: "\"has_history\""},
-		{name: "replay", path: "/api/replay?step=1&limit=10", wantSubstr: "\"points\""},
+		{name: "waterfall", path: "/api/waterfall?step=1&limit=10", wantSubstr: "\"channels\""},
+		{name: "waterfall_zoom", path: "/api/waterfall?step=1&limit=10&channels=0-5", wantSubstr: "\"zoomed\":true"},
+		{name: "repos", path: "/api/repos", wantSubstr: "\"repos\""},
 		{name: "rules", path: "/api/rules", wantSubstr: "\"digest\""},
 		{name: "file", path: "/api/file?path=main.go&line=5", wantSubstr: "\"focus\":true"},
 	}
@@ -174,4 +185,77 @@ func TestOverview_PopulatesRepoMeta(t *testing.T) {
 	if resp.Report.ProdLOC == 0 || len(resp.TopFiles) == 0 {
 		t.Fatalf("expected non-empty scan report: %+v", resp.Report)
 	}
+}
+
+func TestHandler_RepoSwitcherAndLocalhostSubdomain(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	repoA := initTestRepoAt(t, filepath.Join(home, "Orgs", "acme", "alpha"))
+	repoB := initTestRepoAt(t, filepath.Join(home, "Orgs", "acme", "beta"))
+	outsideDir := initTestRepo(t)
+
+	handler, err := NewHandler(Options{Dir: repoA, Version: "0.11.0"})
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+
+	t.Run("allows_localhost_subdomain", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+		req.Host = "ratchet.localhost"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for ratchet.localhost, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("switches_repo_via_dir_param", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		target := "/api/overview?dir=" + url.QueryEscape(repoB)
+		handler.ServeHTTP(rec, newTestRequest(http.MethodGet, target))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp OverviewResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if resp.Meta.Name != "beta" {
+			t.Fatalf("want repo name beta, got %q", resp.Meta.Name)
+		}
+	})
+
+	t.Run("browses_parent_folder", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		target := "/api/repos?browse=" + url.QueryEscape(filepath.Join(home, "Orgs", "acme"))
+		handler.ServeHTTP(rec, newTestRequest(http.MethodGet, target))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp BrowseResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if len(resp.Entries) != 2 || !resp.Entries[0].IsGit {
+			t.Fatalf("expected 2 git entries, got %+v", resp.Entries)
+		}
+	})
+
+	t.Run("rejects_dir_outside_home", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		target := "/api/overview?dir=" + url.QueryEscape(outsideDir)
+		handler.ServeHTTP(rec, newTestRequest(http.MethodGet, target))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for outside dir, got %d", rec.Code)
+		}
+	})
+
+	t.Run("rejects_nonexistent_dir", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		target := "/api/overview?dir=" + url.QueryEscape(filepath.Join(home, "nope"))
+		handler.ServeHTTP(rec, newTestRequest(http.MethodGet, target))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for missing dir, got %d", rec.Code)
+		}
+	})
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/veleno-dev/ratchet/internal/model"
+	"github.com/veleno-dev/ratchet/internal/render"
 	"github.com/veleno-dev/ratchet/internal/run"
 )
 
@@ -20,13 +21,39 @@ func (s *server) handleIndex(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
+func (s *server) targetDir(r *http.Request) (string, string, error) {
+	return resolveRequestDir(s.opts.Dir, s.opts.ConfigPath, r.URL.Query().Get("dir"))
+}
+
+func (s *server) handleRepos(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("browse") {
+		resp, err := browseDirectory(s.opts.Dir, r.URL.Query().Get("browse"))
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Repos []RepoItem `json:"repos"`
+	}{
+		Repos: discoverLocalRepos(s.opts.Dir),
+	})
+}
+
 func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	dir, cfgPath, err := s.targetDir(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err)
+		return
+	}
 	ref, err := validateGitRef(r.URL.Query().Get("ref"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
 	}
-	resp, err := buildOverview(s.opts.Dir, s.opts.ConfigPath, ref, s.opts.Version)
+	resp, err := buildOverview(dir, cfgPath, ref, s.opts.Version)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
@@ -35,6 +62,11 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleDiff(w http.ResponseWriter, r *http.Request) {
+	dir, cfgPath, err := s.targetDir(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err)
+		return
+	}
 	baseRef, err := validateGitRef(r.URL.Query().Get("base"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
@@ -46,14 +78,14 @@ func (s *server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if baseRef == "" {
-		meta := detectRepoMeta(s.opts.Dir, s.opts.ConfigPath, s.opts.Version)
+		meta := detectRepoMeta(dir, cfgPath, s.opts.Version)
 		baseRef = meta.DefaultBase
 	}
 	result, err := run.EvalDiff(run.DiffOpts{
-		Dir:    s.opts.Dir,
+		Dir:    dir,
 		Base:   baseRef,
 		Head:   headRef,
-		Config: s.opts.ConfigPath,
+		Config: cfgPath,
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
@@ -79,6 +111,11 @@ func (s *server) handleDiff(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleWindow(w http.ResponseWriter, r *http.Request) {
+	dir, cfgPath, err := s.targetDir(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err)
+		return
+	}
 	commits := parseIntQuery(r, "commits", 0)
 	since := strings.TrimSpace(r.URL.Query().Get("since"))
 	ref, err := validateGitRef(r.URL.Query().Get("ref"))
@@ -90,11 +127,11 @@ func (s *server) handleWindow(w http.ResponseWriter, r *http.Request) {
 		ref = "HEAD"
 	}
 	wrep, ok, err := run.EvalWindow(run.WindowOpts{
-		Dir:     s.opts.Dir,
+		Dir:     dir,
 		Ref:     ref,
 		Commits: commits,
 		Since:   since,
-		Config:  s.opts.ConfigPath,
+		Config:  cfgPath,
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
@@ -113,34 +150,31 @@ func (s *server) handleWindow(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *server) handleReplay(w http.ResponseWriter, r *http.Request) {
+func (s *server) handleWaterfall(w http.ResponseWriter, r *http.Request) {
+	dir, cfgPath, err := s.targetDir(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err)
+		return
+	}
 	step := parseIntQuery(r, "step", 0)
-	limit := parseIntQuery(r, "limit", 80)
-	ma := parseIntQuery(r, "ma", 3)
-	check := strings.TrimSpace(r.URL.Query().Get("check"))
-	if check == "" {
-		check = "window"
-	}
-	if check == "none" {
-		check = ""
-	}
+	limit := parseIntQuery(r, "limit", 100)
+	channels := strings.TrimSpace(r.URL.Query().Get("channels"))
 	if step == 0 {
-		step = autoReplayStep(s.opts.Dir, limit)
+		step = autoReplayStep(dir, limit)
 	}
 	res, err := run.EvalReplay(run.ReplayOpts{
-		Dir:    s.opts.Dir,
-		Ref:    "HEAD",
-		Step:   step,
-		Limit:  limit,
-		MA:     ma,
-		Check:  check,
-		Config: s.opts.ConfigPath,
+		Dir:      dir,
+		Ref:      "HEAD",
+		Step:     step,
+		Limit:    limit,
+		Channels: channels,
+		Config:   cfgPath,
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusOK, render.BuildWaterfallData(res))
 }
 
 func autoReplayStep(dir string, limit int) int {
@@ -159,8 +193,13 @@ func autoReplayStep(dir string, limit int) int {
 	return max(1, span/25)
 }
 
-func (s *server) handleRules(w http.ResponseWriter, _ *http.Request) {
-	resp, err := buildRulesResponse(s.opts.Dir, s.opts.ConfigPath, s.opts.Version)
+func (s *server) handleRules(w http.ResponseWriter, r *http.Request) {
+	dir, cfgPath, err := s.targetDir(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err)
+		return
+	}
+	resp, err := buildRulesResponse(dir, cfgPath, s.opts.Version)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
@@ -169,9 +208,14 @@ func (s *server) handleRules(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) handleFile(w http.ResponseWriter, r *http.Request) {
+	dir, _, err := s.targetDir(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err)
+		return
+	}
 	relPath := r.URL.Query().Get("path")
 	line := parseIntQuery(r, "line", 0)
-	snippet, err := readFileSnippet(s.opts.Dir, relPath, line, 18)
+	snippet, err := readFileSnippet(dir, relPath, line, 18)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return

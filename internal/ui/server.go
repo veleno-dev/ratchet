@@ -57,10 +57,11 @@ func NewHandler(opts Options) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", srv.handleIndex)
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(sub))))
+	mux.HandleFunc("GET /api/repos", srv.handleRepos)
 	mux.HandleFunc("GET /api/overview", srv.handleOverview)
 	mux.HandleFunc("GET /api/diff", srv.handleDiff)
 	mux.HandleFunc("GET /api/window", srv.handleWindow)
-	mux.HandleFunc("GET /api/replay", srv.handleReplay)
+	mux.HandleFunc("GET /api/waterfall", srv.handleWaterfall)
 	mux.HandleFunc("GET /api/rules", srv.handleRules)
 	mux.HandleFunc("GET /api/file", srv.handleFile)
 	return localhostGuard(mux), nil
@@ -123,7 +124,7 @@ func localhostGuard(next http.Handler) http.Handler {
 			host = parsed
 		}
 		host = strings.Trim(strings.ToLower(host), "[]")
-		if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" && !strings.HasSuffix(host, ".localhost") {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
