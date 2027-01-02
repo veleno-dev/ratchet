@@ -190,27 +190,22 @@ func readFileSnippet(repoDir, relPath string, focusLine, contextLines int) (File
 }
 
 func resolveContainedFile(repoDir, cleanRel string) (string, error) {
-	absRoot, err := filepath.Abs(repoDir)
+	realRoot, err := resolveRealDir(repoDir)
 	if err != nil {
 		return "", err
 	}
-	realRoot, err := filepath.EvalSymlinks(absRoot)
+	realFile, err := filepath.EvalSymlinks(filepath.Join(realRoot, filepath.FromSlash(cleanRel)))
 	if err != nil {
 		return "", err
 	}
-	candidate := filepath.Join(realRoot, filepath.FromSlash(cleanRel))
-	realFile, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return "", err
+	if !pathWithin(realFile, realRoot) {
+		return "", fmt.Errorf("path escapes repository root")
 	}
 	relResolved, err := filepath.Rel(realRoot, realFile)
 	if err != nil {
 		return "", err
 	}
 	relSlash := filepath.ToSlash(relResolved)
-	if relSlash == ".." || strings.HasPrefix(relSlash, "../") || strings.HasPrefix(relSlash, "/") {
-		return "", fmt.Errorf("path escapes repository root")
-	}
 	if relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
 		return "", fmt.Errorf("git internals are not readable")
 	}

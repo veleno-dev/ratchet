@@ -34,6 +34,7 @@ type channelFileEntry struct {
 }
 
 type channelGrid struct {
+	order      []string
 	rows       [][wowChannelCount][2]int
 	occupied   [][wowChannelCount]bool
 	slots      map[string]fileSpan
@@ -57,6 +58,7 @@ func buildChannelGrid(res ReplayResult) channelGrid {
 	winStart, winEnd, zoomed, zoomRange := resolveChannelWindow(totalSpan, res.ChannelRange)
 	chanW := math.Max(1e-9, (winEnd-winStart)/float64(wowChannelCount))
 	grid := channelGrid{
+		order:     order,
 		rows:      make([][wowChannelCount][2]int, len(points)),
 		occupied:  make([][wowChannelCount]bool, len(points)),
 		slots:     slots,
@@ -165,6 +167,20 @@ func resolveChannelWindow(totalSpan int, chRange [2]int) (winStart, winEnd float
 	return 0, float64(totalSpan), false, [2]int{1, wowChannelCount}
 }
 
+func (g *channelGrid) channelBounds(start, end float64) (int, int, bool) {
+	ovStart := math.Max(start, g.winStart)
+	ovEnd := math.Min(end, g.winEnd)
+	if ovEnd <= ovStart {
+		return 0, 0, false
+	}
+	firstCh := max(0, int(math.Floor((ovStart-g.winStart)/g.chanWidth)))
+	lastCh := min(wowChannelCount-1, int(math.Floor((ovEnd-g.winStart-1e-9)/g.chanWidth)))
+	if lastCh < firstCh {
+		lastCh = firstCh
+	}
+	return firstCh, lastCh, true
+}
+
 func (g *channelGrid) markOccupied(rowIdx int, fileLOC map[string]int) {
 	for f, loc := range fileLOC {
 		if loc <= 0 {
@@ -174,14 +190,10 @@ func (g *channelGrid) markOccupied(rowIdx int, fileLOC map[string]int) {
 		if !ok {
 			continue
 		}
-		end := math.Min(sp.end, sp.start+float64(loc))
-		ovStart := math.Max(sp.start, g.winStart)
-		ovEnd := math.Min(end, g.winEnd)
-		if ovEnd <= ovStart {
+		firstCh, lastCh, ok := g.channelBounds(sp.start, math.Min(sp.end, sp.start+float64(loc)))
+		if !ok {
 			continue
 		}
-		firstCh := max(0, int(math.Floor((ovStart-g.winStart)/g.chanWidth)))
-		lastCh := min(wowChannelCount-1, int(math.Floor((ovEnd-g.winStart-1e-9)/g.chanWidth)))
 		for c := firstCh; c <= lastCh; c++ {
 			g.occupied[rowIdx][c] = true
 		}
@@ -234,14 +246,13 @@ func activeFileSpan(sp fileSpan, curLOC, prevLOC int) fileSpan {
 }
 
 func (g *channelGrid) projectSpan(raw *[wowChannelCount][2]float64, sp fileSpan, added, deleted int) {
-	ovStart := math.Max(sp.start, g.winStart)
-	ovEnd := math.Min(sp.end, g.winEnd)
-	if ovEnd <= ovStart {
+	firstCh, lastCh, ok := g.channelBounds(sp.start, sp.end)
+	if !ok {
 		return
 	}
+	ovStart := math.Max(sp.start, g.winStart)
+	ovEnd := math.Min(sp.end, g.winEnd)
 	fileLen := sp.end - sp.start
-	firstCh := max(0, int(math.Floor((ovStart-g.winStart)/g.chanWidth)))
-	lastCh := min(wowChannelCount-1, int(math.Floor((ovEnd-g.winStart-1e-9)/g.chanWidth)))
 	for c := firstCh; c <= lastCh; c++ {
 		cStart := g.winStart + float64(c)*g.chanWidth
 		cEnd := cStart + g.chanWidth
@@ -285,19 +296,16 @@ func (g *channelGrid) buildZoomedFileList(order []string, headLOC map[string]int
 	var out []channelFileEntry
 	for _, f := range order {
 		sp, ok := g.slots[f]
-		if !ok || sp.end <= g.winStart || sp.start >= g.winEnd {
+		if !ok {
 			continue
 		}
-		ovStart := math.Max(sp.start, g.winStart)
-		ovEnd := math.Min(sp.end, g.winEnd)
-		startCh := max(1, int(math.Floor((ovStart-g.winStart)/g.chanWidth))+1)
-		endCh := min(wowChannelCount, int(math.Floor((ovEnd-g.winStart-1e-9)/g.chanWidth))+1)
-		if endCh < startCh {
-			endCh = startCh
+		firstCh, lastCh, ok := g.channelBounds(sp.start, sp.end)
+		if !ok {
+			continue
 		}
 		t := totals[f]
 		out = append(out, channelFileEntry{
-			path: f, loc: headLOC[f], startCh: startCh, endCh: endCh, totalAdd: t[0], totalDel: t[1],
+			path: f, loc: headLOC[f], startCh: firstCh + 1, endCh: lastCh + 1, totalAdd: t[0], totalDel: t[1],
 		})
 	}
 	return out
