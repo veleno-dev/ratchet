@@ -63,7 +63,7 @@ func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width in
 	colHdr, labels, rangeW := replayRangeLabels(res.Points)
 	sepW := grid.renderHeader(w, p, colHdr, rangeW, width)
 	for i, pt := range res.Points {
-		strip := formatChannelStrip(p, grid.rows[i], grid.maxMag)
+		strip := formatChannelStrip(p, grid.rows[i], grid.occupied[i], grid.maxMag)
 		fmt.Fprintf(w, "%s  %s %s %s %s %s\n",
 			strip,
 			padRight(labels[i], rangeW), p.dim(padRight(pt.Date, 10)),
@@ -92,9 +92,17 @@ func (g channelGrid) renderHeader(w io.Writer, p palette, colHdr string, rangeW,
 	return sepW
 }
 
-func formatChannelStrip(p palette, row [wowChannelCount][2]int, maxMag int) string {
+func formatChannelStrip(p palette, row [wowChannelCount][2]int, occupied [wowChannelCount]bool, maxMag int) string {
 	var strip strings.Builder
 	for c := 0; c < wowChannelCount; c++ {
+		if cellMagnitude(row[c]) == 0 {
+			if occupied[c] {
+				strip.WriteString(p.dim("."))
+			} else {
+				strip.WriteByte(' ')
+			}
+			continue
+		}
 		strip.WriteString(renderHeatCell(p, row[c], maxMag))
 	}
 	return strip.String()
@@ -119,7 +127,7 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 	}
 	chLOC := max(1, int(math.Round(grid.chanWidth)))
 	if grid.maxMag > 0 {
-		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale 1..Z (Z = %s LOC/%s, 1 %s = %s LOC)  ·  amber→red +  ·  green -  ·  cyan rewrite",
+		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale 1..Z (Z = %s LOC/%s, 1 %s = %s LOC)  ·  . unchanged  ·  amber→red +  ·  green -  ·  cyan rewrite",
 			formatInt(grid.maxMag), chUnit, chUnit, formatInt(chLOC))))
 	}
 	if !grid.zoomed {

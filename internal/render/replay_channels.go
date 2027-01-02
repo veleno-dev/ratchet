@@ -24,6 +24,7 @@ type channelFileEntry struct {
 
 type channelGrid struct {
 	rows       [][wowChannelCount][2]int
+	occupied   [][wowChannelCount]bool
 	maxMag     int
 	peakLOC    int
 	winStart   float64
@@ -45,6 +46,7 @@ func buildChannelGrid(res ReplayResult) channelGrid {
 	chanW := math.Max(1e-9, (winEnd-winStart)/float64(wowChannelCount))
 	grid := channelGrid{
 		rows:      make([][wowChannelCount][2]int, len(points)),
+		occupied:  make([][wowChannelCount]bool, len(points)),
 		peakLOC:   peakLOC,
 		winStart:  winStart,
 		winEnd:    winEnd,
@@ -55,7 +57,8 @@ func buildChannelGrid(res ReplayResult) channelGrid {
 	var prevSpans map[string]fileSpan
 	totals := map[string][2]int{}
 	for i, pt := range points {
-		curSpans := layoutFileSpans(order, pt.FileLOC)
+		curSpans, totalLOC := layoutFileSpans(order, pt.FileLOC)
+		grid.markOccupied(i, totalLOC)
 		if i == 0 && len(points) == 1 {
 			grid.seedInitialRow(0, curSpans)
 		} else if i > 0 {
@@ -67,6 +70,14 @@ func buildChannelGrid(res ReplayResult) channelGrid {
 		grid.zoomedList = grid.buildZoomedFileList(order, prevSpans, totals)
 	}
 	return grid
+}
+
+func (g *channelGrid) markOccupied(rowIdx int, totalLOC float64) {
+	for c := 0; c < wowChannelCount; c++ {
+		if g.winStart+float64(c)*g.chanWidth < totalLOC {
+			g.occupied[rowIdx][c] = true
+		}
+	}
 }
 
 func peakReplayLOC(points []ReplayPoint) int {
@@ -116,7 +127,7 @@ func resolveFileOrder(res ReplayResult) []string {
 	return order
 }
 
-func layoutFileSpans(order []string, fileLOC map[string]int) map[string]fileSpan {
+func layoutFileSpans(order []string, fileLOC map[string]int) (map[string]fileSpan, float64) {
 	spans := make(map[string]fileSpan, len(fileLOC))
 	cursor := 0.0
 	for _, f := range order {
@@ -127,7 +138,7 @@ func layoutFileSpans(order []string, fileLOC map[string]int) map[string]fileSpan
 		spans[f] = fileSpan{start: cursor, end: cursor + float64(loc), loc: loc}
 		cursor += float64(loc)
 	}
-	return spans
+	return spans, cursor
 }
 
 func (g *channelGrid) seedInitialRow(rowIdx int, spans map[string]fileSpan) {
