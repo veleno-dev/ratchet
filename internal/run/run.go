@@ -24,6 +24,7 @@ type ScanResult struct {
 	Config     config.Config
 	Report     model.Report
 	Violations []model.Violation
+	Files      []model.SourceFile
 }
 
 func EvalScan(opts ScanOpts) (ScanResult, error) {
@@ -50,6 +51,7 @@ func EvalScan(opts ScanOpts) (ScanResult, error) {
 		Config:     cfg,
 		Report:     rep,
 		Violations: viols,
+		Files:      files,
 	}, nil
 }
 
@@ -168,7 +170,12 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 		fmt.Fprintln(out, "PASS: fewer than 2 commits in history")
 		return 0, nil
 	}
-	if err := render.Window(out, opts.Format, wrep, opts.FailOnWarn); err != nil {
+	if err := render.Window(out, render.WindowInput{
+		Format:     opts.Format,
+		Report:     wrep,
+		FailOnWarn: opts.FailOnWarn,
+		SourceDir:  opts.Dir,
+	}); err != nil {
 		return 2, err
 	}
 	if model.ShouldFail(wrep.Violations, opts.FailOnWarn) {

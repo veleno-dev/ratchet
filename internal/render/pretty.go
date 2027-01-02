@@ -1,175 +1,151 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/veleno-dev/ratchet/internal/analyze"
 	"github.com/veleno-dev/ratchet/internal/model"
 )
 
-type fileGroup struct {
-	file   string
-	hasErr bool
-	items  []model.Violation
+type diagRenderOpts struct {
+	viols      []model.Violation
+	files      []model.SourceFile
+	sourceDir  string
+	failOnWarn bool
+	ctx        string
 }
 
-type fileListLayout struct {
-	lineW  int
-	msgCol int
-	ruleW  int
+var staticRuleHeadlines = map[string]string{
+	"file-import-weight": "excess imported symbols",
+	"test-name":          "verbose test name",
+	"pkg-island":         "disconnected file islands",
+	"pkg-hub":            "high coupling hub",
+	"file-loc":           "oversized file",
+	"cmd-loc":            "oversized command",
+	"silent-catch":       "silent error handling",
+	"suppress-growth":    "new linter suppression",
 }
 
 func renderScanPretty(w io.Writer, in ScanInput, color bool) error {
-	renderFileViolations(w, palette{color: color}, in.Violations, in.FailOnWarn, "")
+	renderDiagnostics(w, palette{color: color}, diagRenderOpts{
+		viols: in.Violations, files: in.Files, sourceDir: in.SourceDir, failOnWarn: in.FailOnWarn,
+	})
 	return nil
 }
 
 func renderDiffPretty(w io.Writer, in DiffInput, color bool) error {
 	p := palette{color: color}
-	locDelta := in.HeadReport.ProdLOC - in.BaseReport.ProdLOC
-	ctx := fmt.Sprintf("%s → %s, prod LOC %s", in.BaseRef, in.HeadRef, colorSignedDelta(p, locDelta))
-	renderFileViolations(w, p, in.Violations, in.FailOnWarn, ctx)
+	ctx := fmt.Sprintf("%s → %s, prod LOC %s", in.BaseRef, in.HeadRef, colorSignedDelta(p, in.HeadReport.ProdLOC-in.BaseReport.ProdLOC))
+	renderDiagnostics(w, p, diagRenderOpts{
+		viols: in.Violations, files: in.Files, sourceDir: in.SourceDir, failOnWarn: in.FailOnWarn, ctx: ctx,
+	})
 	return nil
 }
 
-func renderWindowPretty(w io.Writer, scope string, rep analyze.WindowReport, failOnWarn, color bool) error {
+func renderWindowPretty(w io.Writer, scope string, in WindowInput, color bool) error {
 	p := palette{color: color}
+	rep := in.Report
 	ctx := fmt.Sprintf("%s, %s / %s, %s del", scope, colorAdded(p, rep.Added), colorDeleted(p, rep.Deleted), colorDelPct(p, rep.DelPct))
 	if rep.PRNote != "" {
 		fmt.Fprintln(w, p.dim("note: "+rep.PRNote))
 	}
-	renderFileViolations(w, p, rep.Violations, failOnWarn, ctx)
+	renderDiagnostics(w, p, diagRenderOpts{
+		viols: rep.Violations, files: in.Files, sourceDir: in.SourceDir, failOnWarn: in.FailOnWarn, ctx: ctx,
+	})
 	return nil
 }
 
-func renderFileViolations(w io.Writer, p palette, viols []model.Violation, failOnWarn bool, ctx string) {
-	if len(viols) == 0 {
+func renderDiagnostics(w io.Writer, p palette, opts diagRenderOpts) {
+	if len(opts.viols) == 0 {
 		line := p.boldGreen("PASS") + "  0 errors"
-		if ctx != "" {
-			line += "  " + p.dim("("+ctx+")")
+		if opts.ctx != "" {
+			line += "  " + p.dim("("+opts.ctx+")")
 		}
 		fmt.Fprintln(w, line)
 		return
 	}
-	groups := groupViolationsByFile(viols)
-	layout := measureFileListLayout(groups, termWidth(w))
-	for _, g := range groups {
-		fmt.Fprintln(w, p.boldCyan(g.file))
-		for _, v := range g.items {
-			writeViolationRow(w, p, v, layout)
+	ordered := slices.Clone(opts.viols)
+	slices.SortStableFunc(ordered, func(a, b model.Violation) int {
+		return cmp.Or(compareBoolDesc(!a.IsWarning(), !b.IsWarning()), cmp.Compare(violationFileKey(a), violationFileKey(b)), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Rule, b.Rule))
+	})
+	store := newSnippetStore(opts.files, opts.sourceDir)
+	width := termWidth(w)
+	prevSnippet := false
+	for i, v := range ordered {
+		hasSnippet := store.hasLine(v)
+		if i > 0 && (prevSnippet || hasSnippet) {
+			fmt.Fprintln(w)
 		}
-		fmt.Fprintln(w)
+		writeDiagnostic(w, p, v, store, width)
+		prevSnippet = hasSnippet
 	}
-	writeFileListFooter(w, p, viols, failOnWarn, fileFooterInfo{files: len(groups), ctx: ctx})
+	fmt.Fprintln(w)
+	writeDiagFooter(w, p, ordered, opts.failOnWarn, opts.ctx)
 }
 
-type fileFooterInfo struct {
-	files int
-	ctx   string
+func compareBoolDesc(a, b bool) int {
+	if a == b {
+		return 0
+	}
+	if a {
+		return -1
+	}
+	return 1
 }
 
-func writeViolationRow(w io.Writer, p palette, v model.Violation, layout fileListLayout) {
-	lineNum := "-"
-	if v.Line > 0 {
-		lineNum = strconv.Itoa(v.Line)
-	}
+func writeDiagnostic(w io.Writer, p palette, v model.Violation, store *snippetStore, width int) {
 	sev := p.boldRed("FAIL")
 	if v.IsWarning() {
 		sev = p.yellow("WARN")
 	}
-	lines := wrapText(humanMessage(v), layout.msgCol)
-	if len(lines) == 0 {
-		lines = []string{""}
+	loc := violationFileKey(v)
+	if v.Line > 0 {
+		loc += ":" + strconv.Itoa(v.Line)
 	}
-	first := padRight(lines[0], layout.msgCol)
-	rule := p.dim(truncateRight(v.Rule, layout.ruleW))
-	fmt.Fprintf(w, "  %s  %s  %s  %s\n", p.dim(padLeft(lineNum, layout.lineW)), sev, first, rule)
-	indent := strings.Repeat(" ", 2+layout.lineW+2+4+2)
-	for _, extra := range lines[1:] {
-		fmt.Fprintf(w, "%s%s\n", indent, extra)
+	fmt.Fprintf(w, "%s  %s %s  %s\n", sev, p.boldCyan(loc+":"), diagnosticHeadline(v), p.dim("["+v.Rule+"]"))
+	if !store.hasLine(v) {
+		return
+	}
+	lines := store.lines(v.File)
+	endLine := min(len(lines), v.Line+snippetLineCount(v.Rule)-1)
+	gutterW := snippetGutterWidth(endLine)
+	maxCodeW := max(24, width-gutterW-5)
+	first := formatCodeLine(lines[v.Line-1], maxCodeW)
+	fmt.Fprintf(w, "  %s %s %s\n", p.dim(padLeft(strconv.Itoa(v.Line), gutterW)), p.dim("|"), first)
+	if start, length := underlineSpan(v, first); length > 0 {
+		carets := strings.Repeat("^", length)
+		if v.IsWarning() {
+			carets = p.yellow(carets)
+		} else {
+			carets = p.boldRed(carets)
+		}
+		fmt.Fprintf(w, "  %s %s %s%s\n", strings.Repeat(" ", gutterW), p.dim("|"), strings.Repeat(" ", start), carets)
+	}
+	for ln := v.Line + 1; ln <= endLine; ln++ {
+		fmt.Fprintf(w, "  %s %s %s\n", p.dim(padLeft(strconv.Itoa(ln), gutterW)), p.dim("|"), p.dim(formatCodeLine(lines[ln-1], maxCodeW)))
 	}
 }
 
-func writeFileListFooter(w io.Writer, p palette, viols []model.Violation, failOnWarn bool, info fileFooterInfo) {
+func writeDiagFooter(w io.Writer, p palette, viols []model.Violation, failOnWarn bool, ctx string) {
 	errors, warnings := model.CountBySeverity(viols)
 	status := p.boldGreen("PASS")
 	if model.ShouldFail(viols, failOnWarn) {
 		status = p.boldRed("FAIL")
 	}
-	filesWord := pluralWord(info.files, "file", "files")
-	line := fmt.Sprintf("%s  %s in %d %s", status, formatCompactCounts(errors, warnings, failOnWarn), info.files, filesWord)
-	if info.ctx != "" {
-		line += "  " + p.dim("("+info.ctx+")")
+	seen := make(map[string]bool)
+	for _, v := range viols {
+		seen[violationFileKey(v)] = true
+	}
+	line := fmt.Sprintf("%s  %s in %d %s", status, formatCompactCounts(errors, warnings, failOnWarn), len(seen), pluralWord(len(seen), "file", "files"))
+	if ctx != "" {
+		line += "  " + p.dim("("+ctx+")")
 	}
 	fmt.Fprintln(w, line)
-}
-
-func groupViolationsByFile(viols []model.Violation) []fileGroup {
-	byFile := make(map[string]*fileGroup)
-	for _, v := range viols {
-		key := violationFileKey(v)
-		g := byFile[key]
-		if g == nil {
-			g = &fileGroup{file: key}
-			byFile[key] = g
-		}
-		if !v.IsWarning() {
-			g.hasErr = true
-		}
-		g.items = append(g.items, v)
-	}
-	return sortFileGroups(byFile)
-}
-
-func sortFileGroups(byFile map[string]*fileGroup) []fileGroup {
-	groups := make([]fileGroup, 0, len(byFile))
-	for _, g := range byFile {
-		sort.SliceStable(g.items, func(i, j int) bool {
-			if g.items[i].Line != g.items[j].Line {
-				return g.items[i].Line < g.items[j].Line
-			}
-			return g.items[i].Rule < g.items[j].Rule
-		})
-		groups = append(groups, *g)
-	}
-	sort.Slice(groups, func(i, j int) bool {
-		if groups[i].hasErr != groups[j].hasErr {
-			return groups[i].hasErr
-		}
-		return groups[i].file < groups[j].file
-	})
-	return groups
-}
-
-func measureFileListLayout(groups []fileGroup, width int) fileListLayout {
-	lineW := 3
-	ruleW := 0
-	maxMsg := 0
-	for _, g := range groups {
-		lineW, ruleW, maxMsg = scanGroupWidths(g.items, lineW, ruleW, maxMsg)
-	}
-	if ruleW > 22 {
-		ruleW = 22
-	}
-	avail := max(24, width-2-lineW-2-4-2-2-ruleW)
-	msgCol := max(24, min(maxMsg, avail))
-	return fileListLayout{lineW: lineW, msgCol: msgCol, ruleW: ruleW}
-}
-
-func scanGroupWidths(items []model.Violation, lineW, ruleW, maxMsg int) (int, int, int) {
-	for _, v := range items {
-		if v.Line > 0 {
-			lineW = max(lineW, len(strconv.Itoa(v.Line)))
-		}
-		ruleW = max(ruleW, utf8.RuneCountInString(v.Rule))
-		maxMsg = max(maxMsg, utf8.RuneCountInString(humanMessage(v)))
-	}
-	return lineW, ruleW, maxMsg
 }
 
 func violationFileKey(v model.Violation) string {
@@ -182,38 +158,60 @@ func violationFileKey(v model.Violation) string {
 	return "repo"
 }
 
-func humanMessage(v model.Violation) string {
+func violationSymbol(v model.Violation) string {
 	msg := stripLocationPrefix(v)
+	if sym, _, ok := strings.Cut(msg, " has "); ok && isIdentLike(sym) {
+		return sym
+	}
+	if rest, ok := strings.CutPrefix(msg, "test name "); ok {
+		if sym, _, ok := strings.Cut(rest, " is "); ok && isIdentLike(sym) {
+			return sym
+		}
+	}
+	if idx := strings.LastIndexByte(v.Target, ':'); idx >= 0 && idx+1 < len(v.Target) && isIdentLike(v.Target[idx+1:]) {
+		return v.Target[idx+1:]
+	}
+	return ""
+}
+
+func isIdentLike(s string) bool { return s != "" && !strings.ContainsAny(s, " \t/") }
+
+func diagnosticHeadline(v model.Violation) string {
+	if text, ok := staticRuleHeadlines[v.Rule]; ok {
+		return text
+	}
+	sym := violationSymbol(v)
 	switch v.Rule {
 	case "func-complexity":
-		return strings.Replace(msg, " has cognitive complexity ", ": complexity ", 1)
+		return namedHeadline(sym, `function %q is complex`, "complex function")
 	case "func-params":
-		msg = strings.Replace(msg, " has ", ": ", 1)
-		return strings.Replace(msg, " parameters ", " params ", 1)
-	case "file-import-weight":
-		msg = strings.TrimPrefix(msg, "uses ")
-		return strings.Replace(msg, " distinct imported symbols ", " imported symbols ", 1)
+		return namedHeadline(sym, `function %q has excess parameters`, "excess parameters")
+	case "func-tail":
+		return namedHeadline(sym, `oversized function %q`, "function length tail grew")
 	case "ast-clone":
-		return compactCloneMessage(v.File, msg)
-	case "test-name":
-		return compactTestNameMessage(msg)
+		return cloneHeadline(v.File, stripLocationPrefix(v))
+	case "code-golf":
+		return "code golf: " + stripLocationPrefix(v)
+	default:
+		return stripLocationPrefix(v)
 	}
-	return msg
 }
 
-func compactCloneMessage(file, msg string) string {
-	msg = strings.TrimPrefix(msg, "structural AST clone ")
-	if file != "" {
-		msg = strings.Replace(msg, "matches "+file+":", "matches :", 1)
+func namedHeadline(sym, withName, fallback string) string {
+	if sym != "" {
+		return fmt.Sprintf(withName, sym)
 	}
-	return "duplicate block " + msg
+	return fallback
 }
 
-func compactTestNameMessage(msg string) string {
-	if _, reason, ok := strings.Cut(msg, " is too verbose "); ok {
-		return "verbose test name " + simplifyParens(reason)
+func cloneHeadline(file, msg string) string {
+	if _, other, ok := strings.Cut(msg, " matches "); ok {
+		if file != "" && strings.HasPrefix(other, file+":") {
+			other = ":" + strings.TrimPrefix(other, file+":")
+		}
+		return "duplicate block matches " + other
 	}
-	return msg
+	return "duplicate block"
 }
 
 func stripLocationPrefix(v model.Violation) string {
@@ -222,25 +220,12 @@ func stripLocationPrefix(v model.Violation) string {
 		msg = strings.TrimPrefix(msg, fmt.Sprintf("%s:%d: ", v.File, v.Line))
 	}
 	if v.File != "" {
-		msg = strings.TrimPrefix(msg, v.File+": ")
-		msg = strings.TrimPrefix(msg, v.File+" ")
+		msg = strings.TrimPrefix(strings.TrimPrefix(msg, v.File+": "), v.File+" ")
 	}
 	if v.Target != "" {
-		msg = strings.TrimPrefix(msg, v.Target+": ")
-		msg = strings.TrimPrefix(msg, v.Target+" ")
+		msg = strings.TrimPrefix(strings.TrimPrefix(msg, v.Target+": "), v.Target+" ")
 	}
 	return strings.TrimSpace(msg)
-}
-
-func simplifyParens(s string) string {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") {
-		inner := s[1 : len(s)-1]
-		inner = strings.ReplaceAll(inner, " (", ", ")
-		inner = strings.ReplaceAll(inner, ")", "")
-		return "(" + inner + ")"
-	}
-	return s
 }
 
 func formatCompactCounts(errors, warnings int, failOnWarn bool) string {
@@ -268,9 +253,7 @@ func pluralWord(n int, singular, plural string) string {
 }
 
 func writeBanner(w io.Writer, p palette, title, badgePlain string, width int) {
-	titleLen := utf8.RuneCountInString(title)
-	badgeLen := utf8.RuneCountInString(badgePlain)
-	gap := width - titleLen - badgeLen
+	gap := width - utf8.RuneCountInString(title) - utf8.RuneCountInString(badgePlain)
 	badgeStyled := p.boldGreen(badgePlain)
 	if strings.HasPrefix(badgePlain, "FAIL") || strings.HasPrefix(badgePlain, "ALERT") {
 		badgeStyled = p.boldRed(badgePlain)
@@ -290,11 +273,10 @@ func colorSignedDelta(p palette, delta int) string {
 	if delta < 0 {
 		return p.green(formatInt(delta))
 	}
-	text := "+" + formatInt(delta)
 	if delta >= 500 {
-		return p.red(text)
+		return p.red("+" + formatInt(delta))
 	}
-	return p.yellow(text)
+	return p.yellow("+" + formatInt(delta))
 }
 
 func colorAdded(p palette, added int) string {
