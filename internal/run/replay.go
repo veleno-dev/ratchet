@@ -1,8 +1,10 @@
 package run
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -236,4 +238,52 @@ func resolveRepoName(dir, explicit string) string {
 		return filepath.Base(abs)
 	}
 	return filepath.Base(dir)
+}
+
+func Chart(w io.Writer, outPath string, paths []string) error {
+	if len(paths) == 0 {
+		return fmt.Errorf("chart: provide at least one replay JSON file")
+	}
+	results := make([]render.ReplayResult, 0, len(paths))
+	for _, p := range paths {
+		res, err := loadReplayJSON(p)
+		if err != nil {
+			return err
+		}
+		results = append(results, res)
+	}
+	if outPath != "" {
+		return writeChartFile(outPath, results)
+	}
+	return render.RenderChartHTML(w, results)
+}
+
+func loadReplayJSON(p string) (render.ReplayResult, error) {
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return render.ReplayResult{}, err
+	}
+	var res render.ReplayResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return render.ReplayResult{}, fmt.Errorf("chart: parse %s: %w", p, err)
+	}
+	if strings.TrimSpace(res.Repo) == "" {
+		res.Repo = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+	}
+	if res.MAWindow == 0 && len(res.Points) >= 2 {
+		render.ComputeReplayTrends(&res, 3)
+	}
+	return res, nil
+}
+
+func writeChartFile(outPath string, results []render.ReplayResult) error {
+	file, err := os.Create(outPath)
+	if err != nil {
+		return err
+	}
+	if err := render.RenderChartHTML(file, results); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
