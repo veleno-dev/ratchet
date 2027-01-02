@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/veleno-dev/ratchet/internal/rules"
@@ -112,29 +111,4 @@ func (q Quality) Validate() error {
 		return fmt.Errorf("quality.coupling_min_pct: must be <= 100, got %d", q.CouplingMinPct)
 	}
 	return nil
-}
-
-func parseQualityLine(quality *Quality, trimmed string, lineNo int) error {
-	key, val, ok := splitKV(trimmed)
-	if !ok {
-		return fmt.Errorf("line %d: expected key: value under quality", lineNo)
-	}
-	value := unquote(val)
-	if key == "mode" {
-		quality.Mode = value
-		return nil
-	}
-	if _, known := rules.Load().Lookup(key); known {
-		quality.SetRuleMode(key, value)
-		return nil
-	}
-	if ptr, ok := qualityIntPointers(quality)[key]; ok {
-		num, err := strconv.Atoi(value)
-		if err != nil || num < 0 {
-			return fmt.Errorf("line %d: invalid integer %q for quality.%s", lineNo, val, key)
-		}
-		*ptr = num
-		return nil
-	}
-	return fmt.Errorf("line %d: unknown quality field %q", lineNo, key)
 }

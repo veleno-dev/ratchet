@@ -35,112 +35,112 @@ func (c Caps) FileLOCFor(filePath string) int {
 }
 
 type Slack struct {
-	FileLOC    int `json:"file_loc"`
-	CmdLOC     int `json:"cmd_loc"`
-	GodMethods int `json:"god_methods"`
-	FreezeLOC  int `json:"freeze_loc"`
+	FileLOC    int `json:"file_loc" yaml:"file_loc"`
+	CmdLOC     int `json:"cmd_loc" yaml:"cmd_loc"`
+	GodMethods int `json:"god_methods" yaml:"god_methods"`
+	FreezeLOC  int `json:"freeze_loc" yaml:"freeze_loc"`
 }
 
 type Window struct {
-	Commits      int    `json:"commits"`
-	Since        string `json:"since,omitempty"`
-	MaxAdded     int    `json:"max_added"`
-	MinDelPct    int    `json:"min_del_pct"`
-	FileGrowth   int    `json:"file_growth"`
-	CmdGrowth    int    `json:"cmd_growth"`
-	FreezeGrowth int    `json:"freeze_growth"`
-	ChurnCommits int    `json:"churn_commits"`
-	MaxNewDirs   int    `json:"max_new_dirs"`
-	GodMethods   int    `json:"god_methods"`
+	Commits      int    `json:"commits" yaml:"commits"`
+	Since        string `json:"since,omitempty" yaml:"since"`
+	MaxAdded     int    `json:"max_added" yaml:"max_added"`
+	MinDelPct    int    `json:"min_del_pct" yaml:"min_del_pct"`
+	FileGrowth   int    `json:"file_growth" yaml:"file_growth"`
+	CmdGrowth    int    `json:"cmd_growth" yaml:"cmd_growth"`
+	FreezeGrowth int    `json:"freeze_growth" yaml:"freeze_growth"`
+	ChurnCommits int    `json:"churn_commits" yaml:"churn_commits"`
+	MaxNewDirs   int    `json:"max_new_dirs" yaml:"max_new_dirs"`
+	GodMethods   int    `json:"god_methods" yaml:"god_methods"`
 }
 
 type FreezeRule struct {
-	Path   string `json:"path"`
-	Reason string `json:"reason,omitempty"`
+	Path   string `json:"path" yaml:"path"`
+	Reason string `json:"reason,omitempty" yaml:"reason"`
 }
 
 type ImportRule struct {
-	From   string `json:"from"`
-	To     string `json:"to"`
-	Reason string `json:"reason,omitempty"`
+	From   string `json:"from" yaml:"from"`
+	To     string `json:"to" yaml:"to"`
+	Reason string `json:"reason,omitempty" yaml:"reason"`
 }
 
 type ProtectRule struct {
-	Path       string   `json:"path"`
-	AllowFiles []string `json:"allow_files,omitempty"`
-	MaxFiles   int      `json:"max_files,omitempty"`
-	MaxLOC     int      `json:"max_loc,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
+	Path       string   `json:"path" yaml:"path"`
+	AllowFiles []string `json:"allow_files,omitempty" yaml:"allow_files"`
+	MaxFiles   int      `json:"max_files,omitempty" yaml:"max_files"`
+	MaxLOC     int      `json:"max_loc,omitempty" yaml:"max_loc"`
+	Reason     string   `json:"reason,omitempty" yaml:"reason"`
 }
 
 type SyncGroupRule struct {
-	Paths  []string `json:"paths"`
-	Mode   string   `json:"mode,omitempty"`
-	Reason string   `json:"reason,omitempty"`
+	Paths  []string `json:"paths" yaml:"paths"`
+	Mode   string   `json:"mode,omitempty" yaml:"mode"`
+	Reason string   `json:"reason,omitempty" yaml:"reason"`
 }
 
 type ChangedWithRule struct {
-	When   string `json:"when"`
-	Expect string `json:"expect"`
-	Mode   string `json:"mode,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	When   string `json:"when" yaml:"when"`
+	Expect string `json:"expect" yaml:"expect"`
+	Mode   string `json:"mode,omitempty" yaml:"mode"`
+	Reason string `json:"reason,omitempty" yaml:"reason"`
 }
 
 type AppendOnlyRule struct {
-	Path   string `json:"path"`
-	Mode   string `json:"mode,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	Path   string `json:"path" yaml:"path"`
+	Mode   string `json:"mode,omitempty" yaml:"mode"`
+	Reason string `json:"reason,omitempty" yaml:"reason"`
 }
 
 type BlessOverride struct {
-	Rule   string `json:"rule"`
-	Target string `json:"target"`
-	Commit string `json:"commit"`
-	Reason string `json:"reason"`
+	Rule   string `json:"rule" yaml:"rule"`
+	Target string `json:"target" yaml:"target"`
+	Commit string `json:"commit" yaml:"commit"`
+	Reason string `json:"reason" yaml:"reason"`
 }
 
 type Waiver struct {
-	Rule   string `json:"rule"`
-	Target string `json:"target"`
-	Reason string `json:"reason"`
+	Rule   string `json:"rule" yaml:"rule"`
+	Target string `json:"target" yaml:"target"`
+	Reason string `json:"reason" yaml:"reason"`
 }
 
 type Quality struct {
-	Mode                   string            `json:"mode"`
-	RuleModes              map[string]string `json:"rule_modes,omitempty"`
-	MaxTestChars           int               `json:"max_test_chars"`
-	MaxTestWords           int               `json:"max_test_words"`
-	MaxTestRunWords        int               `json:"max_test_run_words"`
-	MaxCognitive           int               `json:"max_cognitive"`
-	MaxParams              int               `json:"max_params"`
-	NewFuncLOC             int               `json:"new_func_loc"`
-	FuncLOCSlack           int               `json:"func_loc_slack"`
-	TailMinFuncs           int               `json:"tail_min_funcs"`
-	CloneMinTokens         int               `json:"clone_min_tokens"`
-	NearDupPct             int               `json:"near_dup_pct"`
-	NearDupMinLines        int               `json:"near_dup_min_lines"`
-	HubMinFanIn            int               `json:"hub_min_fan_in"`
-	HubMinFanOut           int               `json:"hub_min_fan_out"`
-	IslandMinFiles         int               `json:"island_min_files"`
-	MaxFileImportSyms      int               `json:"max_file_import_syms"`
-	HistoryCommits         int               `json:"history_commits"`
-	HotspotMinChurn        int               `json:"hotspot_min_churn"`
-	HotspotMinCognitive    int               `json:"hotspot_min_cognitive"`
-	TempSpikeRecent        int               `json:"temp_spike_recent"`
-	TempSpikeMinRecent     int               `json:"temp_spike_min_recent"`
-	CouplingMinCommits     int               `json:"coupling_min_commits"`
-	CouplingMinPct         int               `json:"coupling_min_pct"`
-	CouplingMaxCommitFiles int               `json:"coupling_max_commit_files"`
-	RefDropMinBase         int               `json:"ref_drop_min_base"`
-	RefExplosionMin        int               `json:"ref_explosion_min"`
-	MaxComponentLOC        int               `json:"max_component_loc"`
-	MaxComponentsPerFile   int               `json:"max_components_per_file"`
-	MaxMixedLogicLOC       int               `json:"max_mixed_logic_loc"`
-	MaxCallbackDepth       int               `json:"max_callback_depth"`
-	MaxStateHooks          int               `json:"max_state_hooks"`
-	MaxEffectHooks         int               `json:"max_effect_hooks"`
-	MaxTSExports           int               `json:"max_ts_exports"`
-	MaxPyTopLevel          int               `json:"max_py_top_level"`
+	Mode                   string            `json:"mode" yaml:"mode"`
+	RuleModes              map[string]string `json:"rule_modes,omitempty" yaml:",inline"`
+	MaxTestChars           int               `json:"max_test_chars" yaml:"max_test_chars"`
+	MaxTestWords           int               `json:"max_test_words" yaml:"max_test_words"`
+	MaxTestRunWords        int               `json:"max_test_run_words" yaml:"max_test_run_words"`
+	MaxCognitive           int               `json:"max_cognitive" yaml:"max_cognitive"`
+	MaxParams              int               `json:"max_params" yaml:"max_params"`
+	NewFuncLOC             int               `json:"new_func_loc" yaml:"new_func_loc"`
+	FuncLOCSlack           int               `json:"func_loc_slack" yaml:"func_loc_slack"`
+	TailMinFuncs           int               `json:"tail_min_funcs" yaml:"tail_min_funcs"`
+	CloneMinTokens         int               `json:"clone_min_tokens" yaml:"clone_min_tokens"`
+	NearDupPct             int               `json:"near_dup_pct" yaml:"near_dup_pct"`
+	NearDupMinLines        int               `json:"near_dup_min_lines" yaml:"near_dup_min_lines"`
+	HubMinFanIn            int               `json:"hub_min_fan_in" yaml:"hub_min_fan_in"`
+	HubMinFanOut           int               `json:"hub_min_fan_out" yaml:"hub_min_fan_out"`
+	IslandMinFiles         int               `json:"island_min_files" yaml:"island_min_files"`
+	MaxFileImportSyms      int               `json:"max_file_import_syms" yaml:"max_file_import_syms"`
+	HistoryCommits         int               `json:"history_commits" yaml:"history_commits"`
+	HotspotMinChurn        int               `json:"hotspot_min_churn" yaml:"hotspot_min_churn"`
+	HotspotMinCognitive    int               `json:"hotspot_min_cognitive" yaml:"hotspot_min_cognitive"`
+	TempSpikeRecent        int               `json:"temp_spike_recent" yaml:"temp_spike_recent"`
+	TempSpikeMinRecent     int               `json:"temp_spike_min_recent" yaml:"temp_spike_min_recent"`
+	CouplingMinCommits     int               `json:"coupling_min_commits" yaml:"coupling_min_commits"`
+	CouplingMinPct         int               `json:"coupling_min_pct" yaml:"coupling_min_pct"`
+	CouplingMaxCommitFiles int               `json:"coupling_max_commit_files" yaml:"coupling_max_commit_files"`
+	RefDropMinBase         int               `json:"ref_drop_min_base" yaml:"ref_drop_min_base"`
+	RefExplosionMin        int               `json:"ref_explosion_min" yaml:"ref_explosion_min"`
+	MaxComponentLOC        int               `json:"max_component_loc" yaml:"max_component_loc"`
+	MaxComponentsPerFile   int               `json:"max_components_per_file" yaml:"max_components_per_file"`
+	MaxMixedLogicLOC       int               `json:"max_mixed_logic_loc" yaml:"max_mixed_logic_loc"`
+	MaxCallbackDepth       int               `json:"max_callback_depth" yaml:"max_callback_depth"`
+	MaxStateHooks          int               `json:"max_state_hooks" yaml:"max_state_hooks"`
+	MaxEffectHooks         int               `json:"max_effect_hooks" yaml:"max_effect_hooks"`
+	MaxTSExports           int               `json:"max_ts_exports" yaml:"max_ts_exports"`
+	MaxPyTopLevel          int               `json:"max_py_top_level" yaml:"max_py_top_level"`
 }
 
 func (q *Quality) SetRuleMode(rule, mode string) {
@@ -151,20 +151,20 @@ func (q *Quality) SetRuleMode(rule, mode string) {
 }
 
 type Config struct {
-	Version       int               `json:"version"`
-	Exclude       []string          `json:"exclude"`
-	Caps          Caps              `json:"caps"`
-	Slack         Slack             `json:"slack"`
-	Window        Window            `json:"window"`
-	Quality       Quality           `json:"quality"`
-	Freeze        []FreezeRule      `json:"freeze"`
-	ForbidImports []ImportRule      `json:"forbid_imports"`
-	Protect       []ProtectRule     `json:"protect"`
-	MustBeInSync  []SyncGroupRule   `json:"must_be_in_sync"`
-	ChangedWith   []ChangedWithRule `json:"changed_with"`
-	AppendOnly    []AppendOnlyRule  `json:"append_only"`
-	Bless         []BlessOverride   `json:"bless"`
-	Waivers       []Waiver          `json:"waivers"`
+	Version       int               `json:"version" yaml:"version"`
+	Exclude       []string          `json:"exclude" yaml:"exclude"`
+	Caps          Caps              `json:"caps" yaml:"caps"`
+	Slack         Slack             `json:"slack" yaml:"slack"`
+	Window        Window            `json:"window" yaml:"window"`
+	Quality       Quality           `json:"quality" yaml:"quality"`
+	Freeze        []FreezeRule      `json:"freeze" yaml:"freeze"`
+	ForbidImports []ImportRule      `json:"forbid_imports" yaml:"forbid_imports"`
+	Protect       []ProtectRule     `json:"protect" yaml:"protect"`
+	MustBeInSync  []SyncGroupRule   `json:"must_be_in_sync" yaml:"must_be_in_sync"`
+	ChangedWith   []ChangedWithRule `json:"changed_with" yaml:"changed_with"`
+	AppendOnly    []AppendOnlyRule  `json:"append_only" yaml:"append_only"`
+	Bless         []BlessOverride   `json:"bless" yaml:"bless"`
+	Waivers       []Waiver          `json:"waivers" yaml:"waivers"`
 }
 
 func Default() Config {
@@ -320,6 +320,9 @@ func (c *Config) Validate() error {
 		if _, err := ParseDuration(c.Window.Since); err != nil {
 			return fmt.Errorf("window.since: %w", err)
 		}
+	}
+	if err := c.validateNonNegative(); err != nil {
+		return err
 	}
 	if err := c.Quality.Validate(); err != nil {
 		return err
