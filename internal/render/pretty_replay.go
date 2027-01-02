@@ -52,7 +52,7 @@ func replayBadge(res ReplayResult) string {
 	if endErr == 0 {
 		return "PASS"
 	}
-	return fmt.Sprintf("FAIL · %d %s", endErr, pluralWord(endErr, "error", "errors"))
+	return fmt.Sprintf("FAIL · %s %s", formatInt(endErr), pluralWord(endErr, "error", "errors"))
 }
 
 type wowColWidths struct {
@@ -68,7 +68,7 @@ func computeWowColWidths(points []ReplayPoint, rangeW int) wowColWidths {
 	for i, pt := range points {
 		cols.filesW = max(cols.filesW, len(formatInt(livingFileCount(pt))))
 		cols.locW = max(cols.locW, len(formatInt(pt.ProdLOC)))
-		cols.errW = max(cols.errW, len(strconv.Itoa(pt.Errors)))
+		cols.errW = max(cols.errW, len(formatInt(pt.Errors)))
 		if i > 0 {
 			netLen := len(formatInt(pt.NetLOC))
 			if pt.NetLOC > 0 {
@@ -160,7 +160,7 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", sepW)))
 	fmt.Fprintln(w, p.bold(wowHeader))
 	fmt.Fprintln(w)
-	errText := fmt.Sprintf("%d → %d", first.Errors, last.Errors)
+	errText := fmt.Sprintf("%s → %s", formatInt(first.Errors), formatInt(last.Errors))
 	if last.Errors > 0 {
 		errText = p.boldRed(errText)
 	} else {
@@ -297,7 +297,7 @@ func heatShrinkCode(tier int) string {
 }
 
 func colorErrorCount(p palette, count, width int) string {
-	text := padLeft(strconv.Itoa(count), width)
+	text := padLeft(formatInt(count), width)
 	if count > 0 {
 		return p.red(text)
 	}
@@ -328,19 +328,21 @@ func replayRangeLabels(points []ReplayPoint) (header string, labels []string, co
 
 func renderReplayWindowTable(w io.Writer, p palette, points []ReplayPoint, width int) {
 	colHdr, labels, rangeW := replayRangeLabels(points)
+	cols := computeWowColWidths(points, rangeW)
+	locW := max(7, cols.locW)
 	header := fmt.Sprintf("%s  %s  %s  %s  %s  %s  %s",
-		padRight(colHdr, rangeW), padRight("Date", 10), padLeft("LOC", 7),
-		padLeft("Net", 7), padLeft("Err", 3), padRight("State", 5), "Alerts",
+		padRight(colHdr, rangeW), padRight("Date", 10), padLeft("LOC", locW),
+		padLeft("Net", cols.netW), padLeft("Err", cols.errW), padRight("State", 5), "Alerts",
 	)
 	fmt.Fprintln(w, p.bold(header))
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", width)))
-	alertW := max(14, width-rangeW-44)
+	alertW := max(14, width-rangeW-locW-cols.netW-cols.errW-27)
 	for i, pt := range points {
 		alerts := truncateRight(formatRuleCounts(pt.AlertRules), alertW)
 		fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s\n",
 			padRight(labels[i], rangeW), p.dim(padRight(pt.Date, 10)),
-			padLeft(formatInt(pt.ProdLOC), 7), colorReplayNet(p, i, pt, 7),
-			colorErrorCount(p, pt.Errors, 3), colorReplayStatus(p, pt.Status, padRight(pt.Status, 5)),
+			padLeft(formatInt(pt.ProdLOC), locW), colorReplayNet(p, i, pt, cols.netW),
+			colorErrorCount(p, pt.Errors, cols.errW), colorReplayStatus(p, pt.Status, padRight(pt.Status, 5)),
 			p.dim(alerts),
 		)
 	}
