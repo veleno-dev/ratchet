@@ -274,7 +274,7 @@ func qualityThresholds(q config.Quality) map[string]string {
 		"func-complexity":     fmt.Sprintf("<= %d cognitive", q.MaxCognitive),
 		"func-params":         fmt.Sprintf("<= %d params", q.MaxParams),
 		"func-tail":           fmt.Sprintf("<= %d LOC new", q.NewFuncLOC),
-		"ast-clone":           fmt.Sprintf(">= %d tokens", q.CloneMinTokens),
+		"ast-clone":           fmt.Sprintf(">= %d AST nodes", q.CloneMinTokens),
 		"near-duplicate":      fmt.Sprintf(">= %d%% (%d lines)", q.NearDupPct, q.NearDupMinLines),
 		"pkg-hub":             fmt.Sprintf("in>=%d out>=%d", q.HubMinFanIn, q.HubMinFanOut),
 		"pkg-island":          fmt.Sprintf(">= %d files", q.IslandMinFiles),

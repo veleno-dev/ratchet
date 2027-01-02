@@ -1,9 +1,10 @@
 package lang
 
 import (
+	"cmp"
 	"fmt"
 	"hash/fnv"
-	"sort"
+	"slices"
 
 	"github.com/veleno-dev/ratchet/internal/model"
 )
@@ -50,9 +51,7 @@ func appendCloneSpans(filePath string, bodyStart, bodyEnd int, spans []stmtToken
 			if end-start+1 < minCloneWindowStmts || len(windowTokens) < minCloneBlockTokens || (start == 0 && end == len(spans)-1) {
 				continue
 			}
-			copied := make([]string, len(windowTokens))
-			copy(copied, windowTokens)
-			*out = append(*out, cloneBlock{file: filePath, line: spans[start].line, endLine: spans[end].endLine, tokens: copied})
+			*out = append(*out, cloneBlock{file: filePath, line: spans[start].line, endLine: spans[end].endLine, tokens: slices.Clone(windowTokens)})
 		}
 	}
 }
@@ -104,24 +103,19 @@ func DetectClones(results []Result, minTokens int) []model.QualityFinding {
 			fix = "Extract a local helper or lookup map instead of repeating structural blocks in the same file."
 			key = fmt.Sprintf("%016x:%s:intra", m.hash, m.fileB)
 		}
+		lines := blockEnd(m.b) - m.b.line + 1
 		findings = append(findings, model.QualityFinding{
 			Rule:    "ast-clone",
 			Key:     key,
 			Target:  m.fileB,
 			File:    m.fileB,
 			Line:    m.b.line,
-			Message: fmt.Sprintf("%s:%d: structural AST clone (%d tokens) matches %s:%d", m.b.file, m.b.line, len(m.b.tokens), m.a.file, m.a.line),
+			Message: fmt.Sprintf("%s:%d: structural AST clone (%s) matches %s:%d", m.b.file, m.b.line, formatCloneLines(lines), m.a.file, m.a.line),
 			Fix:     fix,
 		})
 	}
-	sort.Slice(findings, func(i, j int) bool {
-		if findings[i].File != findings[j].File {
-			return findings[i].File < findings[j].File
-		}
-		if findings[i].Line != findings[j].Line {
-			return findings[i].Line < findings[j].Line
-		}
-		return findings[i].Key < findings[j].Key
+	slices.SortFunc(findings, func(a, b model.QualityFinding) int {
+		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Key, b.Key))
 	})
 	return findings
 }
@@ -148,40 +142,22 @@ func collectCloneMatches(buckets map[uint64][]cloneBlock) []cloneMatch {
 }
 
 func sortCloneBlocks(group []cloneBlock) {
-	sort.Slice(group, func(i, j int) bool {
-		if group[i].file != group[j].file {
-			return group[i].file < group[j].file
-		}
-		if group[i].line != group[j].line {
-			return group[i].line < group[j].line
-		}
-		return group[i].endLine < group[j].endLine
+	slices.SortFunc(group, func(a, b cloneBlock) int {
+		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.line, b.line), cmp.Compare(a.endLine, b.endLine))
 	})
 }
 
 func dedupeCloneMatches(matches []cloneMatch) []cloneMatch {
-	sort.Slice(matches, func(i, j int) bool {
-		if len(matches[i].b.tokens) != len(matches[j].b.tokens) {
-			return len(matches[i].b.tokens) > len(matches[j].b.tokens)
-		}
-		spanI := blockEnd(matches[i].b) - matches[i].b.line
-		spanJ := blockEnd(matches[j].b) - matches[j].b.line
-		if spanI != spanJ {
-			return spanI > spanJ
-		}
-		if matches[i].fileA != matches[j].fileA {
-			return matches[i].fileA < matches[j].fileA
-		}
-		if matches[i].fileB != matches[j].fileB {
-			return matches[i].fileB < matches[j].fileB
-		}
-		if matches[i].a.line != matches[j].a.line {
-			return matches[i].a.line < matches[j].a.line
-		}
-		if matches[i].b.line != matches[j].b.line {
-			return matches[i].b.line < matches[j].b.line
-		}
-		return matches[i].hash < matches[j].hash
+	slices.SortFunc(matches, func(a, b cloneMatch) int {
+		return cmp.Or(
+			cmp.Compare(len(b.b.tokens), len(a.b.tokens)),
+			cmp.Compare(blockEnd(b.b)-b.b.line, blockEnd(a.b)-a.b.line),
+			cmp.Compare(a.fileA, b.fileA),
+			cmp.Compare(a.fileB, b.fileB),
+			cmp.Compare(a.a.line, b.a.line),
+			cmp.Compare(a.b.line, b.b.line),
+			cmp.Compare(a.hash, b.hash),
+		)
 	})
 
 	acceptedByFile := map[string][]cloneBlock{}
@@ -210,4 +186,11 @@ func blockEnd(b cloneBlock) int {
 		return b.line
 	}
 	return b.endLine
+}
+
+func formatCloneLines(n int) string {
+	if n == 1 {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d lines", n)
 }

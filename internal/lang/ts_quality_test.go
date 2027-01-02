@@ -131,6 +131,9 @@ func TestTSClones_CrossAndIntraFile(t *testing.T) {
 	}
 	var hasIntra, hasCross bool
 	for _, c := range clones {
+		if !strings.Contains(c.Message, " lines)") || strings.Contains(c.Message, "tokens") {
+			t.Errorf("expected line count instead of tokens in clone message: %q", c.Message)
+		}
 		if c.File == "src/a.ts" {
 			hasIntra = true
 		}
