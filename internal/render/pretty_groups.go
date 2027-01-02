@@ -122,13 +122,13 @@ func treeConnectors(isLast bool) (branch, rail string) {
 	return "├─", "│ "
 }
 
-func (pw prettyWriter) warningCategories(warns []model.Violation) bool {
-	groups := groupViolationsByCategory(warns)
+func (pw prettyWriter) renderCategoryGroups(viols []model.Violation, isErr bool) bool {
+	groups := groupViolationsByCategory(viols)
 	collapsed := false
 	for _, cat := range groups {
 		fmt.Fprintf(pw.w, "%s %s\n", pw.p.bold(cat.name), pw.p.dim(fmt.Sprintf("(%d)", cat.total)))
 		for i, rg := range cat.rules {
-			if pw.ruleTree(rg, i == len(cat.rules)-1) {
+			if pw.ruleTree(rg, i == len(cat.rules)-1, isErr) {
 				collapsed = true
 			}
 		}
@@ -137,20 +137,24 @@ func (pw prettyWriter) warningCategories(warns []model.Violation) bool {
 	return collapsed
 }
 
-func (pw prettyWriter) ruleTree(rg ruleGroup, isLast bool) bool {
+func (pw prettyWriter) ruleTree(rg ruleGroup, isLast, isErr bool) bool {
 	branch, rail := treeConnectors(isLast)
 	capHint := extractRuleCapHint(rg.rule, rg.items[0].Message)
-	header := fmt.Sprintf("%s %s %s", pw.p.dim(branch), pw.p.yellow(rg.rule), pw.p.dim(fmt.Sprintf("(%d)", len(rg.items))))
+	ruleLabel := pw.p.yellow(rg.rule)
+	if isErr {
+		ruleLabel = pw.p.boldRed("✗ " + rg.rule)
+	}
+	header := fmt.Sprintf("%s %s %s", pw.p.dim(branch), ruleLabel, pw.p.dim(fmt.Sprintf("(%d)", len(rg.items))))
 	if capHint != "" {
 		header += "  " + pw.p.dim(capHint)
 	}
 	fmt.Fprintln(pw.w, header)
 
 	if !pw.showAll && !pw.showFixes && isFileGroupedRule(rg.rule) {
-		return pw.fileGroupedItems(rg.items, rail)
+		return pw.fileGroupedItems(rg.items, rail, isErr)
 	}
 	if !pw.showFixes && isNumericMetricRule(rg.rule) {
-		return pw.metricItems(rg, rail)
+		return pw.metricItems(rg, rail, isErr)
 	}
 	return pw.standardItems(rg.items, rail)
 }
@@ -173,13 +177,12 @@ func isFileGroupedRule(rule string) bool {
 	}
 }
 
-func (pw prettyWriter) metricItems(rg ruleGroup, rail string) bool {
+func (pw prettyWriter) metricItems(rg ruleGroup, rail string, isErr bool) bool {
 	shown, collapsed := slicePreview(rg.items, pw.showAll)
-	suffix := metricUnitSuffix(rg.rule)
-	valWidth, symWidth := measureMetricColumns(shown, suffix)
+	valWidth, symWidth := measureMetricColumns(shown)
 	for _, v := range shown {
-		val := padLeft(formatMetricValue(v, suffix), valWidth)
-		valStyled := colorMetricValue(pw.p, rg.rule, v.Head, val)
+		val := padLeft(formatMetricValue(v), valWidth)
+		valStyled := colorMetricValue(pw.p, rg.rule, v.Head, isErr, val)
 		loc := formatLocation(v)
 		sym := extractSymbolName(v)
 		if sym != "" {
@@ -202,18 +205,18 @@ func (pw prettyWriter) metricItems(rg ruleGroup, rail string) bool {
 	return collapsed
 }
 
-func measureMetricColumns(items []model.Violation, suffix string) (valWidth, symWidth int) {
-	valWidth = 3
+func measureMetricColumns(items []model.Violation) (valWidth, symWidth int) {
+	valWidth = 4
 	for _, v := range items {
-		if l := utf8.RuneCountInString(formatMetricValue(v, suffix)); l > valWidth {
+		if l := utf8.RuneCountInString(formatMetricValue(v)); l > valWidth {
 			valWidth = l
 		}
 		if l := utf8.RuneCountInString(extractSymbolName(v)); l > symWidth {
 			symWidth = l
 		}
 	}
-	if symWidth > 26 {
-		symWidth = 26
+	if symWidth > 24 {
+		symWidth = 24
 	}
 	return valWidth, symWidth
 }
@@ -241,12 +244,12 @@ func buildFileBuckets(items []model.Violation) []fileBucket {
 	return buckets
 }
 
-func (pw prettyWriter) fileGroupedItems(items []model.Violation, rail string) bool {
+func (pw prettyWriter) fileGroupedItems(items []model.Violation, rail string, isErr bool) bool {
 	buckets := buildFileBuckets(items)
 	shown, collapsed := sliceFileBuckets(buckets)
 	fileCol := measureBucketFileCol(shown, pw.width)
 	for _, b := range shown {
-		pw.writeFileBucket(b, rail, fileCol)
+		pw.writeFileBucket(b, rail, fileCol, isErr)
 	}
 	if collapsed {
 		remFiles := len(buckets) - maxRulePreviewShown
@@ -276,15 +279,19 @@ func measureBucketFileCol(buckets []fileBucket, width int) int {
 	return col
 }
 
-func (pw prettyWriter) writeFileBucket(b fileBucket, rail string, fileCol int) {
+func (pw prettyWriter) writeFileBucket(b fileBucket, rail string, fileCol int, isErr bool) {
 	railLen := utf8.RuneCountInString(rail)
 	if len(b.items) > 1 {
 		fileText := padRight(trimPrefixPath(b.file, fileCol), fileCol)
 		countText := fmt.Sprintf("×%d", len(b.items))
+		countStyled := pw.p.yellow(countText)
+		if isErr {
+			countStyled = pw.p.boldRed(countText)
+		}
 		linesText := compactLineList(b.items)
 		avail := pw.width - railLen - fileCol - utf8.RuneCountInString(countText) - 6
 		fmt.Fprintf(pw.w, "%s  %s  %s  %s\n",
-			pw.p.dim(rail), pw.p.cyan(fileText), pw.p.yellow(countText), pw.p.dim(truncateRight(linesText, avail)))
+			pw.p.dim(rail), pw.p.cyan(fileText), countStyled, pw.p.dim(truncateRight(linesText, avail)))
 		return
 	}
 	v := b.items[0]

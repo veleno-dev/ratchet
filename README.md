@@ -162,7 +162,7 @@ window:
   god_methods: 6
 
 # Go & cross-language quality rules (mode and per-rule overrides accept "warn", "error", or "off")
-# Defaults: forbidden_suffix, telescoping_wrapper, file_hygiene, code_golf = error; others = warn.
+# Defaults: deterministic AST/structure rules = error; git-history/ref-delta signals = warn.
 quality:
   # mode: warn
   # forbidden_suffix: error

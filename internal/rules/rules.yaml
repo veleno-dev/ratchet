@@ -11,38 +11,38 @@ rules:
     summary: Vowelless short names, semicolon packing, inline ternary hacks
   - id: func-complexity
     scope: universal
-    default_mode: warn
+    default_mode: error
     contract: true
     summary: Production function cognitive complexity above cap
   - id: func-params
     scope: universal
-    default_mode: warn
+    default_mode: error
     contract: true
     summary: Production function parameter count above cap
   - id: func-tail
     scope: universal
-    default_mode: warn
+    default_mode: error
     contract: true
     summary: Oversized new or growing production functions and p95/p99 length tail
   - id: ast-clone
     scope: universal
-    default_mode: warn
+    default_mode: error
     contract: true
     summary: Structurally identical code blocks across or within files
   - id: silent-catch
     scope: universal
-    default_mode: warn
+    default_mode: error
     contract: true
     summary: Empty error handlers or silent error discarding
   - id: suppress-growth
     scope: universal
-    default_mode: warn
+    default_mode: error
     contract: true
     summary: New linter or typechecker suppression directives
 
   - id: near-duplicate
     scope: universal
-    default_mode: warn
+    default_mode: error
     summary: Near-duplicate production files by normalized lines
   - id: churn-hotspot
     scope: universal
@@ -71,7 +71,7 @@ rules:
     summary: Forbidden type suffixes and JSON struct field suffixes
   - id: test-name
     scope: go
-    default_mode: warn
+    default_mode: error
     summary: Overlong or prose-sentence Test* names
   - id: telescoping-wrapper
     scope: go
@@ -79,69 +79,69 @@ rules:
     summary: With* wrapper functions delegating directly to a base function
   - id: pkg-hub
     scope: go
-    default_mode: warn
+    default_mode: error
     summary: Internal package with both high fan-in and fan-out
   - id: pkg-island
     scope: go
-    default_mode: warn
+    default_mode: error
     summary: Package with disconnected production file components
   - id: file-import-weight
     scope: go
-    default_mode: warn
+    default_mode: error
     summary: Production file using too many distinct imported symbols
 
   - id: tsx-components-per-file
     scope: ts
-    default_mode: warn
+    default_mode: error
     summary: More than one JSX component declared in a single TSX file
   - id: tsx-component-loc
     scope: ts
-    default_mode: warn
+    default_mode: error
     summary: Oversized JSX component function
   - id: tsx-mixed-logic
     scope: ts
-    default_mode: warn
+    default_mode: error
     summary: Pure utility or parser functions mixed into a TSX component file
   - id: ts-callback-depth
     scope: ts
-    default_mode: warn
+    default_mode: error
     summary: Deeply nested callbacks, closures, or inline handlers
   - id: tsx-hook-sprawl
     scope: ts
-    default_mode: warn
+    default_mode: error
     summary: Too many state or effect hooks in one component
   - id: ts-any-leak
     scope: ts
-    default_mode: warn
+    default_mode: error
     summary: Explicit any or as any escape hatches
   - id: ts-export-sprawl
     scope: ts
-    default_mode: warn
+    default_mode: error
     summary: Single TS module exporting too many symbols
 
   - id: py-nested-def
     scope: py
-    default_mode: warn
+    default_mode: error
     summary: Nested function definitions inside a function body
   - id: py-monkey-patch
     scope: py
-    default_mode: warn
+    default_mode: error
     summary: Runtime monkey-patching of private attributes or MethodType binding
   - id: py-inline-import
     scope: py
-    default_mode: warn
+    default_mode: error
     summary: Import statements nested inside function bodies
   - id: py-kwargs-soup
     scope: py
-    default_mode: warn
+    default_mode: error
     summary: Untyped *args/**kwargs passthrough or kwargs dict unpacking
   - id: py-broad-except
     scope: py
-    default_mode: warn
+    default_mode: error
     summary: Bare except or broad except Exception handlers
   - id: py-top-level-sprawl
     scope: py
-    default_mode: warn
+    default_mode: error
     summary: Too many executable top-level statements outside functions
 
 junk_stems:

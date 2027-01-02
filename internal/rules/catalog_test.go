@@ -24,8 +24,11 @@ func TestCatalog_Valid(t *testing.T) {
 	if cat.DefaultMode("code_golf") != "error" {
 		t.Fatalf("expected code_golf default error, got %q", cat.DefaultMode("code_golf"))
 	}
-	if cat.DefaultMode("tsx-components-per-file") != "warn" {
-		t.Fatalf("expected tsx-components-per-file default warn, got %q", cat.DefaultMode("tsx-components-per-file"))
+	if cat.DefaultMode("tsx-components-per-file") != "error" {
+		t.Fatalf("expected tsx-components-per-file default error, got %q", cat.DefaultMode("tsx-components-per-file"))
+	}
+	if cat.DefaultMode("churn-hotspot") != "warn" {
+		t.Fatalf("expected churn-hotspot default warn, got %q", cat.DefaultMode("churn-hotspot"))
 	}
 }
 
