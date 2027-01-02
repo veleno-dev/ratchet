@@ -61,7 +61,7 @@ export function renderViolationsTable(violations, emptyText) {
   const rows = [];
   for (let i = 0; i < violations.length; i++) {
     const v = violations[i];
-    const loc = v.file ? v.file + (v.line ? ":" + v.line : "") : v.target;
+    const loc = violationLoc(v);
     const msg = stripLocPrefix(v.message || "", loc);
     const fix = v.fix ? '<div class="fix-hint">' + esc(v.fix) + "</div>" : "";
     rows.push(
@@ -79,6 +79,12 @@ export function renderViolationsTable(violations, emptyText) {
       "<tbody>" + rows.join("") + "</tbody>" +
     "</table>"
   );
+}
+
+function violationLoc(v) {
+  if (!v.file) return v.target;
+  if (v.line) return v.file + ":" + v.line;
+  return v.file;
 }
 
 function stripLocPrefix(msg, loc) {
