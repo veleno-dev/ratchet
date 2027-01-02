@@ -13,8 +13,6 @@ import (
 	"github.com/veleno-dev/ratchet/internal/ui"
 )
 
-const version = "0.11.0"
-
 func main() {
 	if len(os.Args) < 2 {
 		usage(os.Stdout)
@@ -40,7 +38,7 @@ func main() {
 	case "digest":
 		os.Exit(cmdDigest(os.Args[2:]))
 	case "version", "-v", "--version":
-		fmt.Println("ratchet " + version)
+		fmt.Println("ratchet " + run.Version)
 	case "-h", "--help", "help":
 		usage(os.Stdout)
 	default:
@@ -70,7 +68,7 @@ History & contracts:
   ratchet version               Print ratchet version
 
 Run "ratchet <command> -h" for flags and output formats (text, pretty, summary, plain, json, agent, github).
-`, version)
+`, run.Version)
 }
 
 func targetDir(fs *flag.FlagSet) string {
@@ -103,7 +101,7 @@ func cmdUI(args []string) int {
 	noOpen := fs.Bool("no-open", false, "do not open the browser automatically")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	fs.Parse(args)
-	if err := ui.Serve(ui.Options{Dir: targetDir(fs), ConfigPath: *cfgPath, Addr: *addr, NoOpen: *noOpen, Version: version}); err != nil {
+	if err := ui.Serve(ui.Options{Dir: targetDir(fs), ConfigPath: *cfgPath, Addr: *addr, NoOpen: *noOpen, Version: run.Version}); err != nil {
 		return die(err)
 	}
 	return 0
@@ -248,7 +246,7 @@ func cmdSetup(args []string) int {
 	fs.Parse(args)
 	res, err := setup.Run(setup.Options{
 		Dir:         targetDir(fs),
-		Version:     version,
+		Version:     run.Version,
 		Yes:         *yes || *yesShort,
 		DryRun:      *dryRun,
 		Force:       *force,
