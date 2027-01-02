@@ -112,7 +112,7 @@ func formatChannelStrip(p palette, row [wowChannelCount][2]int, occupied [wowCha
 		}
 		if cellMagnitude(row[c]) == 0 {
 			if occupied[c] {
-				strip.WriteString(p.dim("."))
+				strip.WriteString(p.dim("·"))
 			} else {
 				strip.WriteByte(' ')
 			}
@@ -145,7 +145,7 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 	}
 	chLOC := max(1, int(math.Round(grid.chanWidth)))
 	if grid.maxMag > 0 {
-		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale A..Z (+) / a..z (-) · Z = %s LOC/%s (1 %s = %s LOC)  ·  . unchanged  ·  cyan rewrite",
+		fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("scale A..Z (+) / a..z (-)  ·  Z = %s LOC/%s (1 %s = %s LOC)  ·  unchanged = ·  ·  cyan = rewrite",
 			formatInt(grid.maxMag), chUnit, chUnit, formatInt(chLOC))))
 	}
 	if !grid.zoomed {
