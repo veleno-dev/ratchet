@@ -159,44 +159,21 @@ func (pw prettyWriter) findings(viols []model.Violation) bool {
 	}
 	errViols, warnViols := splitBySeverity(viols)
 	collapsed := false
-	if len(errViols) > 0 && pw.errorGroups(errViols) {
-		collapsed = true
-	}
-	if len(warnViols) > 0 && pw.warningCategories(warnViols) {
-		collapsed = true
-	}
-	return collapsed
-}
-
-func (pw prettyWriter) errorGroups(errs []model.Violation) bool {
-	fmt.Fprintf(pw.w, "%s %s\n", pw.p.boldRed("Errors"), pw.p.dim(fmt.Sprintf("(%d)", len(errs))))
-	rules := groupByRule(errs)
-	collapsed := false
-	for i, rg := range rules {
-		isLast := i == len(rules)-1
-		if pw.errorRuleTree(rg, isLast) {
+	if len(errViols) > 0 {
+		if len(warnViols) > 0 {
+			fmt.Fprintf(pw.w, "%s %s\n\n", pw.p.boldRed("Errors"), pw.p.dim(fmt.Sprintf("(%d)", len(errViols))))
+		}
+		if pw.renderCategoryGroups(errViols, true) {
 			collapsed = true
 		}
 	}
-	fmt.Fprintln(pw.w)
-	return collapsed
-}
-
-func (pw prettyWriter) errorRuleTree(rg ruleGroup, isLast bool) bool {
-	branch, rail := treeConnectors(isLast)
-	fmt.Fprintf(pw.w, "%s %s %s\n", pw.p.dim(branch), pw.p.boldRed("✗ "+rg.rule), pw.p.dim(fmt.Sprintf("(%d)", len(rg.items))))
-	shown := rg.items
-	collapsed := false
-	if !pw.showAll && len(shown) > defaultRulePreviewLimit {
-		shown = shown[:maxRulePreviewShown]
-		collapsed = true
-	}
-	avail := pw.width - utf8.RuneCountInString(rail) - 2
-	for _, v := range shown {
-		pw.writeStandardItem(v, rail, avail, true)
-	}
-	if collapsed {
-		fmt.Fprintf(pw.w, "%s  %s\n", pw.p.dim(rail), pw.p.dim(fmt.Sprintf("… +%d more", len(rg.items)-maxRulePreviewShown)))
+	if len(warnViols) > 0 {
+		if len(errViols) > 0 {
+			fmt.Fprintf(pw.w, "%s %s\n\n", pw.p.boldYellow("Warnings"), pw.p.dim(fmt.Sprintf("(%d)", len(warnViols))))
+		}
+		if pw.renderCategoryGroups(warnViols, false) {
+			collapsed = true
+		}
 	}
 	return collapsed
 }
@@ -291,15 +268,41 @@ func extractRuleCapHint(rule, msg string) string {
 	if rule == "test-name" {
 		return ""
 	}
-	if idx := strings.LastIndex(msg, "(max "); idx >= 0 {
-		if end := strings.IndexByte(msg[idx:], ')'); end > 0 {
-			return msg[idx+1 : idx+end]
+	capNum := extractMaxCap(msg)
+	switch rule {
+	case "func-complexity":
+		if capNum != "" {
+			return "cognitive complexity, max " + capNum
 		}
-	}
-	if rule == "file-import-weight" {
+		return "cognitive complexity"
+	case "func-params":
+		if capNum != "" {
+			return "max " + capNum
+		}
+		return "parameters"
+	case "file-import-weight":
+		if capNum != "" {
+			return "max " + capNum + " symbols"
+		}
 		return "distinct symbols"
 	}
+	if capNum != "" {
+		return "max " + capNum
+	}
 	return ""
+}
+
+func extractMaxCap(msg string) string {
+	idx := strings.LastIndex(msg, "(max ")
+	if idx < 0 {
+		return ""
+	}
+	rest := msg[idx+5:]
+	end := strings.IndexByte(rest, ')')
+	if end <= 0 {
+		return ""
+	}
+	return strings.TrimSpace(rest[:end])
 }
 
 func extractSymbolName(v model.Violation) string {
@@ -377,22 +380,33 @@ func compactLineList(items []model.Violation) string {
 	return "lines " + strings.Join(lines, ", ")
 }
 
-func metricUnitSuffix(rule string) string {
-	if rule == "func-params" {
-		return "p"
-	}
-	return ""
-}
-
-func formatMetricValue(v model.Violation, suffix string) string {
+func formatMetricValue(v model.Violation) string {
 	if v.Head <= 0 {
 		return "—"
 	}
-	return formatInt(v.Head) + suffix
+	val := formatInt(v.Head)
+	switch v.Rule {
+	case "func-complexity":
+		if capNum := extractMaxCap(v.Message); capNum != "" {
+			return val + "/" + capNum
+		}
+		return val + " score"
+	case "func-params":
+		return val + " params"
+	case "file-import-weight":
+		if capNum := extractMaxCap(v.Message); capNum != "" {
+			return val + "/" + capNum + " imports"
+		}
+		return val + " imports"
+	case "file-loc", "cmd-loc":
+		return val + " LOC"
+	default:
+		return val
+	}
 }
 
-func colorMetricValue(p palette, rule string, val int, padded string) string {
-	if rule == "func-complexity" && val >= 40 {
+func colorMetricValue(p palette, rule string, val int, isErr bool, padded string) string {
+	if isErr || (rule == "func-complexity" && val >= 40) {
 		return p.boldRed(padded)
 	}
 	return p.boldYellow(padded)

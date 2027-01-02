@@ -25,6 +25,8 @@ func TestPretty_ScanGroupedAndWidthBounded(t *testing.T) {
 	viols := []model.Violation{
 		{Rule: "func-complexity", Severity: model.SeverityWarn, Target: "internal/a/a.go:Small", File: "internal/a/a.go", Line: 10, Head: 22, Message: "Small has cognitive complexity 22 (max 18)"},
 		{Rule: "func-complexity", Severity: model.SeverityWarn, Target: "internal/a/a.go:Huge", File: "internal/a/a.go", Line: 40, Head: 95, Message: "Huge has cognitive complexity 95 (max 18)"},
+		{Rule: "func-params", Severity: model.SeverityWarn, Target: "internal/a/a.go:Many", File: "internal/a/a.go", Line: 60, Head: 8, Message: "Many has 8 parameters (max 5)"},
+		{Rule: "file-import-weight", Severity: model.SeverityWarn, Target: "internal/a/a.go", File: "internal/a/a.go", Head: 45, Message: "internal/a/a.go uses 45 distinct imported symbols (max 40)"},
 		{Rule: "test-name", Severity: model.SeverityWarn, Target: "internal/a/a_test.go:TestOne", File: "internal/a/a_test.go", Line: 12, Message: "test name TestOneVeryLongName is too verbose (6-word run)"},
 		{Rule: "test-name", Severity: model.SeverityWarn, Target: "internal/a/a_test.go:TestTwo", File: "internal/a/a_test.go", Line: 34, Message: "test name TestTwoVeryLongName is too verbose (6-word run)"},
 		{Rule: "pkg-island", Severity: model.SeverityWarn, Target: "internal/analyze", Message: "internal/analyze has 2 islands"},
@@ -40,11 +42,13 @@ func TestPretty_ScanGroupedAndWidthBounded(t *testing.T) {
 		"ratchet scan · .",
 		"Errors (1)",
 		"✗ code-golf (1)",
-		"└─ Rename bcfg.",
-		"Complexity & Size (2)",
-		"func-complexity (2)",
-		"95  Huge",
-		"Structure & Coupling (1)",
+		"Warnings (7)",
+		"Complexity & Size (3)",
+		"func-complexity (2)  cognitive complexity, max 18",
+		"95/18  Huge",
+		"8 params  Many",
+		"45/40 imports",
+		"Structure & Coupling (2)",
 		"Naming & Style (2)",
 		"×2  lines 12, 34",
 	} {
@@ -52,7 +56,7 @@ func TestPretty_ScanGroupedAndWidthBounded(t *testing.T) {
 			t.Errorf("pretty scan missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Index(out, "95  Huge") > strings.Index(out, "22  Small") {
+	if strings.Index(out, "95/18  Huge") > strings.Index(out, "22/18  Small") {
 		t.Errorf("expected worst-first ordering (95 before 22):\n%s", out)
 	}
 	if strings.Index(out, "Errors (1)") > strings.Index(out, "Complexity & Size") {
