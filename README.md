@@ -1,6 +1,6 @@
 # ratchet
 
-Zero-dependency architectural bloat ratchet for **Go**, **TypeScript/JS**, and **Python**.
+Pure-Go (`CGO_ENABLED=0`) architectural bloat ratchet for **Go**, **TypeScript/JS**, **Python**, **GDScript**, and **C/C++**.
 
 Existing debt is grandfathered. Pull requests fail only when architectural debt grows, a frozen legacy path gains lines, or a new boundary violation is introduced.
 

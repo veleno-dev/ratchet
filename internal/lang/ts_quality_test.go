@@ -34,36 +34,19 @@ func findMetric(funcs []model.FuncMetric, name string) (model.FuncMetric, bool) 
 	return model.FuncMetric{}, false
 }
 
-func TestTSLex_MultiCharAndKinds(t *testing.T) {
+func TestTSParse_MultiCharAndKinds(t *testing.T) {
 	src := "const a = 42 / 2;\n" +
 		"const s = `hi ${x && y || z ?? w}`;\n" +
 		"const r = /a[b/c]+/gi;\n" +
 		"const ok = a === 1 && b !== 2 && c <= 3 && d >= 4;\n" +
 		"const fn = (n: number) => n;\n"
-	toks := lexTS(src)
-
-	wantSyms := map[string]bool{"&&": false, "||": false, "??": false, "===": false, "!==": false, "<=": false, ">=": false, "=>": false}
-	var hasNum, hasStr bool
-	for _, tok := range toks {
-		if tok.kind == tsNum && tok.val == "42" {
-			hasNum = true
-		}
-		if tok.kind == tsStr {
-			hasStr = true
-		}
-		if tok.kind == tsSym {
-			if _, ok := wantSyms[tok.val]; ok {
-				wantSyms[tok.val] = true
-			}
-		}
+	bt, err := parseSource("typescript", []byte(src))
+	if err != nil {
+		t.Fatalf("parse typescript: %v", err)
 	}
-	if !hasNum || !hasStr {
-		t.Fatalf("expected both tsNum and tsStr tokens, got num=%v str=%v", hasNum, hasStr)
-	}
-	for sym, seen := range wantSyms {
-		if !seen {
-			t.Errorf("missing multi-char operator %q", sym)
-		}
+	defer bt.Release()
+	if bt.RootNode().HasError() {
+		t.Fatalf("unexpected syntax error in TS AST: %s", bt.RootNode().SExpr(bt.Language()))
 	}
 }
 
@@ -320,7 +303,7 @@ func TestTSXQuality_Rules(t *testing.T) {
 	}
 }
 
-func TestTSLex_JSXSelfClosingBraceBalance(t *testing.T) {
+func TestTSParse_JSXSelfClosing(t *testing.T) {
 	src := `export function Card() {
   return (
     <div>
@@ -333,17 +316,13 @@ export function Other() {
   return <div>ok</div>;
 }
 `
-	toks := lexTS(src)
-	balance := 0
-	for _, tok := range toks {
-		if tok.kind == tsSym && tok.val == "{" {
-			balance++
-		} else if tok.kind == tsSym && tok.val == "}" {
-			balance--
-		}
+	bt, err := parseSource("tsx", []byte(src))
+	if err != nil {
+		t.Fatalf("parse tsx: %v", err)
 	}
-	if balance != 0 {
-		t.Fatalf("expected balanced braces after JSX self-closing and closing tags, got balance=%d", balance)
+	defer bt.Release()
+	if bt.RootNode().HasError() {
+		t.Fatalf("unexpected syntax error in TSX AST: %s", bt.RootNode().SExpr(bt.Language()))
 	}
 	res := extractTSResult([]model.SourceFile{{Path: "src/Card.tsx", Data: []byte(src)}}, testTSConfig())
 	if !hasFinding(res.QualityFindings, "tsx-components-per-file", "") {
@@ -394,21 +373,15 @@ func TestTSXQuality_NestedHandlerNotMixedLogic(t *testing.T) {
 	}
 }
 
-func TestTSLex_JSXDivisionAfterBrace(t *testing.T) {
+func TestTSParse_JSXDivisionAfterBrace(t *testing.T) {
 	src := "const view = <span>{a} / {b}</span>;\n"
-	toks := lexTS(src)
-	var hasSlash bool
-	var hasB bool
-	for _, tok := range toks {
-		if tok.kind == tsSym && tok.val == "/" {
-			hasSlash = true
-		}
-		if tok.kind == tsWord && tok.val == "b" {
-			hasB = true
-		}
+	bt, err := parseSource("tsx", []byte(src))
+	if err != nil {
+		t.Fatalf("parse tsx: %v", err)
 	}
-	if !hasSlash || !hasB {
-		t.Fatalf("expected / and b tokens in JSX division, got %+v", toks)
+	defer bt.Release()
+	if bt.RootNode().HasError() {
+		t.Fatalf("unexpected syntax error in TSX division: %s", bt.RootNode().SExpr(bt.Language()))
 	}
 }
 
