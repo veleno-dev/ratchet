@@ -31,8 +31,8 @@ func main() {
 		os.Exit(cmdDiff(os.Args[2:]))
 	case "window":
 		os.Exit(cmdWindow(os.Args[2:]))
-	case "replay":
-		os.Exit(cmdReplay(os.Args[2:]))
+	case "waterfall":
+		os.Exit(cmdWaterfall(os.Args[2:]))
 	case "chart":
 		os.Exit(cmdChart(os.Args[2:]))
 	case "digest":
@@ -62,8 +62,8 @@ Checks (CLI / CI):
 
 History & contracts:
   ratchet setup [dir]           Auto-detect tracked git files and install linters + CI
-  ratchet replay [dir]          Sample git history for velocity, deletion %%, and trends
-  ratchet chart <a.json ...>    Compare replay JSON files in a standalone HTML chart
+  ratchet waterfall [dir]       Tree-order git history waterfall (--step N, --channels a-f)
+  ratchet chart <a.json ...>    Compare waterfall JSON files in a standalone HTML chart
   ratchet digest [dir]          Print, --write, or --check AGENTS.md contract block
   ratchet version               Print ratchet version
 
@@ -190,9 +190,9 @@ func cmdWindow(args []string) int {
 	}))
 }
 
-func cmdReplay(args []string) int {
-	fs := flag.NewFlagSet("replay", flag.ExitOnError)
-	ref := fs.String("ref", "HEAD", "git ref to replay")
+func cmdWaterfall(args []string) int {
+	fs := flag.NewFlagSet("waterfall", flag.ExitOnError)
+	ref := fs.String("ref", "HEAD", "git ref to inspect")
 	step := fs.Int("step", 10, "sample every N first-parent commits")
 	limit := fs.Int("limit", 100, "max commits to inspect (0 = full history)")
 	check := fs.String("check", "", "optional check per checkpoint: window")
