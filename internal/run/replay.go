@@ -63,17 +63,14 @@ func EvalReplay(opts ReplayOpts) (render.ReplayResult, error) {
 		res.WindowRuleCounts = map[string]int{}
 	}
 	prevSHA := ""
-	var prevRep *model.Report
 	for i, commit := range state.commits {
 		if i != 0 && i != len(state.commits)-1 && i%opts.Step != 0 {
 			continue
 		}
-		pt, rep, err := state.evalPoint(i, commit, prevSHA, prevRep, &res)
+		pt, err := state.evalPoint(i, commit, prevSHA, &res)
 		if err != nil {
 			return render.ReplayResult{}, err
 		}
-		repCopy := rep
-		prevRep = &repCopy
 		prevSHA = commit.SHA
 		res.Points = append(res.Points, pt)
 	}
@@ -130,29 +127,33 @@ func (s *replayState) analyzeSHA(sha string) (model.Report, error) {
 	return rep, nil
 }
 
-func (s *replayState) evalPoint(index int, commit source.CommitInfo, prevSHA string, prevRep *model.Report, res *render.ReplayResult) (render.ReplayPoint, model.Report, error) {
+func (s *replayState) evalPoint(index int, commit source.CommitInfo, prevSHA string, res *render.ReplayResult) (render.ReplayPoint, error) {
 	rep, err := s.analyzeSHA(commit.SHA)
 	if err != nil {
-		return render.ReplayPoint{}, model.Report{}, err
+		return render.ReplayPoint{}, err
 	}
 	_, maxCmd := rep.MaxCmdBin()
 	viols := analyze.ScanViolations(rep, s.cfg)
+	dirLOC := make(map[string]int, len(rep.DirLOC))
+	for d, loc := range rep.DirLOC {
+		dirLOC[d] = loc
+	}
 	pt := render.ReplayPoint{
 		Index: index + 1, Date: commit.Date, Unix: commit.Unix, SHA: shortSHA(commit.SHA),
 		ProdLOC: rep.ProdLOC, Dirs: len(rep.AllDirs), MaxCmdLOC: maxCmd,
 		BigFiles: len(rep.BigFiles), GodTypes: len(rep.GodTypes),
 		TestOnly: len(rep.TestOnlyTypes), Parallels: len(rep.Parallels), Unwired: len(rep.UnwiredPkgs),
-		Errors: len(viols), FuncP95: rep.FuncTail.P95, MaxCog: maxReportCognitive(rep),
+		Errors: len(viols), DirLOC: dirLOC,
 	}
 	for _, fr := range s.cfg.Freeze {
 		pt.FrozenLOC += rep.PrefixLOC(fr.Path)
 	}
-	if prevRep != nil {
-		fillReplayConcentration(&pt, *prevRep, rep)
-	}
 	if prevSHA != "" {
-		if added, deleted, err := source.DiffNumstat(s.opts.Dir, prevSHA, commit.SHA, s.cfg.Exclude); err == nil {
+		if added, deleted, byDir, err := source.DiffDirNumstat(s.opts.Dir, prevSHA, commit.SHA, s.cfg.Exclude); err == nil {
 			pt.Added, pt.Deleted = added, deleted
+			if len(byDir) > 0 {
+				pt.DirDelta = byDir
+			}
 			if added > 0 {
 				pt.DelPct = (deleted * 100) / added
 			}
@@ -162,71 +163,10 @@ func (s *replayState) evalPoint(index int, commit source.CommitInfo, prevSHA str
 	}
 	if s.opts.Check == "window" {
 		if err := s.evalWindowCheck(index, commit.SHA, rep, &pt, res); err != nil {
-			return render.ReplayPoint{}, model.Report{}, err
+			return render.ReplayPoint{}, err
 		}
 	}
-	return pt, rep, nil
-}
-
-func maxReportCognitive(rep model.Report) int {
-	best := 0
-	for _, fm := range rep.FuncMetrics {
-		if !fm.IsTest && fm.Cognitive > best {
-			best = fm.Cognitive
-		}
-	}
-	return best
-}
-
-func fillReplayConcentration(pt *render.ReplayPoint, prev, cur model.Report) {
-	pt.ChangedFiles = countChangedMapKeys(prev.FileLOC, cur.FileLOC)
-	pt.TopDir, pt.TopDirPct, pt.ChangedDirs = topChangedDir(prev.DirLOC, cur.DirLOC)
-}
-
-func countChangedMapKeys(prev, cur map[string]int) int {
-	changed := 0
-	for k, v := range prev {
-		if cur[k] != v {
-			changed++
-		}
-	}
-	for k, v := range cur {
-		if _, existed := prev[k]; !existed && v != 0 {
-			changed++
-		}
-	}
-	return changed
-}
-
-func topChangedDir(prev, cur map[string]int) (topDir string, topPct, changedDirs int) {
-	totalAbs := 0
-	topAbs := 0
-	consider := func(dir string, delta int) {
-		if delta < 0 {
-			delta = -delta
-		}
-		if delta == 0 {
-			return
-		}
-		changedDirs++
-		totalAbs += delta
-		if delta > topAbs || (delta == topAbs && dir < topDir) {
-			topAbs = delta
-			topDir = dir
-		}
-	}
-	for d, v := range prev {
-		consider(d, cur[d]-v)
-	}
-	for d, v := range cur {
-		if _, existed := prev[d]; !existed {
-			consider(d, v)
-		}
-	}
-	if totalAbs > 0 {
-		topPct = (topAbs * 100) / totalAbs
-	}
-	return topDir, topPct, changedDirs
+	return pt, nil
 }
 
 func (s *replayState) evalWindowCheck(index int, headSHA string, rep model.Report, pt *render.ReplayPoint, res *render.ReplayResult) error {

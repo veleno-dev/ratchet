@@ -151,8 +151,8 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 		Repo:  "ratchet",
 		Check: "window",
 		Points: []ReplayPoint{
-			{Index: 1, Date: "2027-01-01", SHA: "abc1234", ProdLOC: 1000, Dirs: 5, Errors: 3, FuncP95: 30, MaxCog: 15, Status: "PASS"},
-			{Index: 11, Date: "2027-01-02", SHA: "def5678", ProdLOC: 1300, NetLOC: 300, Dirs: 6, Errors: 5, FuncP95: 35, MaxCog: 22, Status: "ALERT", AlertRules: map[string]int{"window-file-creep": 1}},
+			{Index: 1, Date: "2027-01-01", SHA: "abc1234", ProdLOC: 1000, Dirs: 5, Errors: 3, Status: "PASS"},
+			{Index: 11, Date: "2027-01-02", SHA: "def5678", ProdLOC: 1300, NetLOC: 300, Dirs: 6, Errors: 5, Status: "ALERT", AlertRules: map[string]int{"window-file-creep": 1}},
 		},
 		AlertCheckpoints: 1,
 		WindowRuleCounts: map[string]int{"window-file-creep": 1},
@@ -164,26 +164,26 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 		t.Errorf("unexpected replay window pretty:\n%s", repBuf.String())
 	}
 
-	var healthBuf bytes.Buffer
-	health := ReplayResult{
+	var heatBuf bytes.Buffer
+	heat := ReplayResult{
 		Repo: "ratchet",
 		Points: []ReplayPoint{
-			{Index: 1, Date: "2027-01-01", ProdLOC: 1000, Dirs: 5, Errors: 4, FuncP95: 30, MaxCog: 20},
-			{Index: 2, Date: "2027-01-02", ProdLOC: 1000, NetLOC: 0, Dirs: 5, Errors: 4, FuncP95: 30, MaxCog: 20},
-			{Index: 3, Date: "2027-01-03", ProdLOC: 1400, NetLOC: 400, Dirs: 6, Errors: 2, FuncP95: 28, MaxCog: 18, TopDir: "internal/ui", TopDirPct: 85, ChangedFiles: 4, ChangedDirs: 2},
+			{Index: 1, Date: "2027-01-01", ProdLOC: 1000, Errors: 4, DirLOC: map[string]int{"internal/lang": 800, "internal/ui": 200}},
+			{Index: 2, Date: "2027-01-02", ProdLOC: 1000, Errors: 4, DirLOC: map[string]int{"internal/lang": 800, "internal/ui": 200}, DirDelta: map[string][2]int{"internal/lang": {500, 500}}},
+			{Index: 3, Date: "2027-01-03", ProdLOC: 2000, Errors: 2, DirLOC: map[string]int{"internal/lang": 1800, "internal/ui": 200}, DirDelta: map[string][2]int{"internal/lang": {1000, 0}}},
 		},
 	}
-	if err := Replay(&healthBuf, "pretty", health); err != nil {
-		t.Fatalf("Replay health pretty: %v", err)
+	if err := Replay(&heatBuf, "pretty", heat); err != nil {
+		t.Fatalf("Replay heatmap pretty: %v", err)
 	}
-	hOut := healthBuf.String()
-	for _, want := range []string{"5 dirs (initial)", "no prod changes", "internal/ui (85%, 4f)", "errors 4 → 2", "p95 30 → 28"} {
+	hOut := heatBuf.String()
+	for _, want := range []string{"internal/lang", "internal/ui", "Z", "scale 1..Z (Z = 1,000 LOC)", "errors 4 → 2"} {
 		if !strings.Contains(hOut, want) {
-			t.Errorf("replay health missing %q:\n%s", want, hOut)
+			t.Errorf("replay heatmap missing %q:\n%s", want, hOut)
 		}
 	}
-	if strings.Contains(hOut, "end_vel") || strings.Contains(hOut, "peak_accel") {
-		t.Errorf("replay health must not print velocity/accel jargon:\n%s", hOut)
+	if strings.Contains(hOut, "end_vel") || strings.Contains(hOut, "peak_accel") || strings.Contains(hOut, "in-place") {
+		t.Errorf("replay heatmap leaked old jargon:\n%s", hOut)
 	}
 }
 
