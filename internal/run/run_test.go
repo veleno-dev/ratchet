@@ -175,7 +175,7 @@ func TestWindow_FailOnWarn(t *testing.T) {
 	day := int64(24 * 3600)
 
 	commitFiles(t, repo, map[string]string{
-		"ratchet.yaml":    "version: 1\nquality:\n  mode: warn\n",
+		"ratchet.yaml":    "version: 1\nquality:\n  mode: off\n",
 		"go.mod":          "module example.com/app\n",
 		"cmd/app/main.go": "package main\nfunc main() {}\n",
 		"internal/a/a.go": "package a\ntype Runner interface { Run() }\n",
@@ -187,52 +187,53 @@ func TestWindow_FailOnWarn(t *testing.T) {
 	var passBuf bytes.Buffer
 	code, err := Window(&passBuf, WindowOpts{Dir: repo, Ref: "HEAD", Commits: 1, Format: "json"})
 	if err != nil {
-		t.Fatalf("Window warn-only: %v", err)
+		t.Fatalf("Window off-mode: %v", err)
 	}
 	var passOut struct {
-		Pass     bool `json:"pass"`
-		Errors   int  `json:"errors"`
-		Warnings int  `json:"warnings"`
+		Pass   bool `json:"pass"`
+		Errors int  `json:"errors"`
 	}
 	if err := json.Unmarshal(passBuf.Bytes(), &passOut); err != nil {
 		t.Fatalf("json unmarshal: %v\n%s", err, passBuf.String())
 	}
-	if code != 0 || !passOut.Pass || passOut.Errors != 0 || passOut.Warnings < 1 {
-		t.Fatalf("expected warn-only exit 0: code=%d out=%+v\n%s", code, passOut, passBuf.String())
+	if code != 0 || !passOut.Pass || passOut.Errors != 0 {
+		t.Fatalf("expected off-mode exit 0: code=%d out=%+v\n%s", code, passOut, passBuf.String())
 	}
 
-	var failBuf bytes.Buffer
-	code, err = Window(&failBuf, WindowOpts{Dir: repo, Ref: "HEAD", Commits: 1, Format: "json", FailOnWarn: true})
-	if err != nil {
-		t.Fatalf("Window fail-on-warn: %v", err)
-	}
-	var failOut struct {
-		Pass     bool `json:"pass"`
-		Errors   int  `json:"errors"`
-		Warnings int  `json:"warnings"`
-	}
-	if err := json.Unmarshal(failBuf.Bytes(), &failOut); err != nil {
-		t.Fatalf("json unmarshal: %v\n%s", err, failBuf.String())
-	}
-	if code != 1 || failOut.Pass || failOut.Errors != 0 || failOut.Warnings < 1 {
-		t.Fatalf("expected fail-on-warn exit 1: code=%d out=%+v\n%s", code, failOut, failBuf.String())
-	}
-
-	// Replay --check window must keep warn-only quality findings as PASS (no ALERT / FirstAlert).
 	var rbuf bytes.Buffer
 	code, err = Replay(&rbuf, ReplayOpts{
 		Dir: repo, Ref: "HEAD", Step: 1, Limit: 0, Check: "window", Commits: 1, Format: "json",
 	})
 	if err != nil || code != 0 {
-		t.Fatalf("Replay warn-only failed: code=%d err=%v", code, err)
+		t.Fatalf("Replay off-mode failed: code=%d err=%v", code, err)
 	}
 	var res render.ReplayResult
 	if err := json.Unmarshal(rbuf.Bytes(), &res); err != nil {
 		t.Fatalf("replay json unmarshal: %v\n%s", err, rbuf.String())
 	}
 	if res.AlertCheckpoints != 0 || res.FirstAlert != nil || res.Points[1].Status != "PASS" {
-		t.Fatalf("expected replay warn-only PASS: alerts=%d first=%+v p1=%s",
+		t.Fatalf("expected replay off-mode PASS: alerts=%d first=%+v p1=%s",
 			res.AlertCheckpoints, res.FirstAlert, res.Points[1].Status)
+	}
+
+	commitFiles(t, repo, map[string]string{
+		"ratchet.yaml": "version: 1\nquality:\n  mode: error\n",
+	}, base+2*day)
+
+	var failBuf bytes.Buffer
+	code, err = Window(&failBuf, WindowOpts{Dir: repo, Ref: "HEAD", Commits: 2, Format: "json"})
+	if err != nil {
+		t.Fatalf("Window error-mode: %v", err)
+	}
+	var failOut struct {
+		Pass   bool `json:"pass"`
+		Errors int  `json:"errors"`
+	}
+	if err := json.Unmarshal(failBuf.Bytes(), &failOut); err != nil {
+		t.Fatalf("json unmarshal: %v\n%s", err, failBuf.String())
+	}
+	if code != 1 || failOut.Pass || failOut.Errors < 1 {
+		t.Fatalf("expected error-mode exit 1: code=%d out=%+v\n%s", code, failOut, failBuf.String())
 	}
 }
 

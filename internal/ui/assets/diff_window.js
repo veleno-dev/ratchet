@@ -16,7 +16,7 @@ export function renderDiffView(root, meta, diffData, opts, handlers) {
     "PR Diff",
     "Regressions vs base",
     "Existing debt is grandfathered. Only new bloat, boundary violations, or over-cap growth fail CI.",
-    diffData ? passTag(diffData.pass, diffData.warnings) : ""
+    diffData ? passTag(diffData.pass) : ""
   );
   if (!diffData) {
     root.innerHTML = header + toolbar + '<div class="loading-row">Computing diff…</div>';
@@ -34,7 +34,6 @@ export function renderDiffView(root, meta, diffData, opts, handlers) {
       metricCell("Files delta", fmtDelta(fileDelta), fmtInt(baseRep.file_count) + " -> " + fmtInt(headRep.file_count), "") +
       metricCell("Dirs delta", fmtDelta(dirDelta), (baseRep.all_dirs || []).length + " -> " + (headRep.all_dirs || []).length, "") +
       metricCell("Blocking errors", fmtInt(diffData.errors), "CI gate", diffData.errors > 0 ? "err" : "ok") +
-      metricCell("Warnings", fmtInt(diffData.warnings), "advisory", diffData.warnings > 0 ? "warn" : "") +
     "</div>"
   );
   const table = renderViolationsTable(diffData.violations, "No regressions introduced compared to " + diffData.base_ref + ".");
@@ -103,7 +102,7 @@ export function renderWindowView(root, meta, winData, opts, handlers) {
     "Window",
     "Sliding-window bloat watchdog",
     "Catches slow additive creep across merges when individual PRs stay under per-PR caps.",
-    winData && winData.has_history ? passTag(winData.pass, winData.warnings) : ""
+    winData && winData.has_history ? passTag(winData.pass) : ""
   );
   if (!winData) {
     root.innerHTML = header + toolbar + '<div class="loading-row">Evaluating git window…</div>';

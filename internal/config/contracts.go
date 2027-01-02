@@ -30,10 +30,10 @@ func validateSyncGroups(rules []SyncGroupRule) error {
 			}
 		}
 		if !validQualityMode(rule.Mode) {
-			return fmt.Errorf("must_be_in_sync[%d]: invalid mode %q (expected off, warn, or error)", i, rule.Mode)
+			return fmt.Errorf("must_be_in_sync[%d]: invalid mode %q (expected off or error)", i, rule.Mode)
 		}
 		if rule.Mode == "" {
-			rule.Mode = "warn"
+			rule.Mode = "error"
 		}
 	}
 	return nil
@@ -46,10 +46,10 @@ func validateChangedWith(rules []ChangedWithRule) error {
 			return fmt.Errorf("changed_with[%d]: when and expect are required", i)
 		}
 		if !validQualityMode(rule.Mode) {
-			return fmt.Errorf("changed_with[%d]: invalid mode %q (expected off, warn, or error)", i, rule.Mode)
+			return fmt.Errorf("changed_with[%d]: invalid mode %q (expected off or error)", i, rule.Mode)
 		}
 		if rule.Mode == "" {
-			rule.Mode = "warn"
+			rule.Mode = "error"
 		}
 	}
 	return nil
@@ -62,7 +62,7 @@ func validateAppendOnly(rules []AppendOnlyRule) error {
 			return fmt.Errorf("append_only[%d]: path is required", i)
 		}
 		if !validQualityMode(rule.Mode) {
-			return fmt.Errorf("append_only[%d]: invalid mode %q (expected off, warn, or error)", i, rule.Mode)
+			return fmt.Errorf("append_only[%d]: invalid mode %q (expected off or error)", i, rule.Mode)
 		}
 		if rule.Mode == "" {
 			rule.Mode = "error"

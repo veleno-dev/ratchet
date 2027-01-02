@@ -11,6 +11,7 @@ func TestHistory_ChurnHotspot(t *testing.T) {
 	cfg := config.Default()
 	cfg.Quality.HotspotMinChurn = 8
 	cfg.Quality.HotspotMinCognitive = 20
+	cfg.Quality.SetRuleMode("churn-hotspot", "error")
 	cfg.Quality.SetRuleMode("temp-spike", "off")
 	cfg.Quality.SetRuleMode("temporal-coupling", "off")
 
@@ -53,6 +54,7 @@ func TestHistory_ChurnHotspot(t *testing.T) {
 func TestHistory_TempSpike(t *testing.T) {
 	cfg := config.Default()
 	cfg.Quality.SetRuleMode("churn-hotspot", "off")
+	cfg.Quality.SetRuleMode("temp-spike", "error")
 	cfg.Quality.SetRuleMode("temporal-coupling", "off")
 	cfg.Quality.TempSpikeRecent = 10
 	cfg.Quality.TempSpikeMinRecent = 4
@@ -96,6 +98,7 @@ func TestHistory_TemporalCoupling(t *testing.T) {
 	cfg := config.Default()
 	cfg.Quality.SetRuleMode("churn-hotspot", "off")
 	cfg.Quality.SetRuleMode("temp-spike", "off")
+	cfg.Quality.SetRuleMode("temporal-coupling", "error")
 	cfg.Quality.CouplingMinCommits = 5
 	cfg.Quality.CouplingMinPct = 60
 
@@ -135,6 +138,8 @@ func TestHistory_TemporalCoupling(t *testing.T) {
 
 func TestRefDelta_DropAndExplosion(t *testing.T) {
 	cfg := config.Default()
+	cfg.Quality.SetRuleMode("ref-drop", "error")
+	cfg.Quality.SetRuleMode("ref-explosion", "error")
 	cfg.Quality.RefDropMinBase = 8
 	cfg.Quality.RefExplosionMin = 12
 
@@ -164,10 +169,10 @@ func TestRefDelta_DropAndExplosion(t *testing.T) {
 
 	viols := refDeltaDiffViolations(base, head, cfg)
 	want := map[string]string{
-		"ref-drop:pkg.Kept":        "warn",
-		"ref-drop:pkg/other.go":    "warn",
-		"ref-explosion:pkg.Hub":    "warn",
-		"ref-explosion:pkg/new.go": "warn",
+		"ref-drop:pkg.Kept":        "error",
+		"ref-drop:pkg/other.go":    "error",
+		"ref-explosion:pkg.Hub":    "error",
+		"ref-explosion:pkg/new.go": "error",
 	}
 	if len(viols) != len(want) {
 		t.Fatalf("got %d violations, want %d: %+v", len(viols), len(want), viols)
@@ -198,7 +203,7 @@ func TestHistory_ModesAndWaivers(t *testing.T) {
 		wantCount int
 		wantSev   string
 	}{
-		{name: "empty_scope", mode: "warn", changed: map[string]bool{}, wantCount: 0},
+		{name: "empty_scope", mode: "error", changed: map[string]bool{}, wantCount: 0},
 		{name: "off_mode", mode: "off", changed: nil, wantCount: 0},
 		{name: "error_mode", mode: "error", changed: nil, wantCount: 1, wantSev: "error"},
 		{name: "waived", mode: "error", changed: nil, waived: true, wantCount: 0},

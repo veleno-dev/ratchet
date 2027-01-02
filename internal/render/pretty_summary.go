@@ -14,14 +14,13 @@ import (
 )
 
 type ruleBucket struct {
-	rule   string
-	hasErr bool
-	items  []model.Violation
+	rule  string
+	items []model.Violation
 }
 
-func renderSummary(w io.Writer, viols []model.Violation, failOnWarn, color bool, ctx string) error {
+func renderSummary(w io.Writer, viols []model.Violation, color bool, ctx string) error {
 	p := palette{color: color}
-	writeSummaryHeader(w, p, viols, failOnWarn, ctx)
+	writeSummaryHeader(w, p, viols, ctx)
 	if len(viols) == 0 {
 		return nil
 	}
@@ -34,13 +33,13 @@ func renderSummary(w io.Writer, viols []model.Violation, failOnWarn, color bool,
 	return nil
 }
 
-func writeSummaryHeader(w io.Writer, p palette, viols []model.Violation, failOnWarn bool, ctx string) {
-	errors, warnings := model.CountBySeverity(viols)
+func writeSummaryHeader(w io.Writer, p palette, viols []model.Violation, ctx string) {
 	status := p.boldGreen("PASS")
-	if model.ShouldFail(viols, failOnWarn) {
+	if len(viols) > 0 {
 		status = p.boldRed("FAIL")
 	}
-	header := fmt.Sprintf("%s  %s", status, formatErrorWarnCounts(errors, warnings, failOnWarn))
+	n := len(viols)
+	header := fmt.Sprintf("%s  %d %s", status, n, pluralWord(n, "error", "errors"))
 	if ctx != "" {
 		header += "  " + p.dim("("+ctx+")")
 	}
@@ -48,12 +47,7 @@ func writeSummaryHeader(w io.Writer, p palette, viols []model.Violation, failOnW
 }
 
 func writeSummaryRow(w io.Writer, p palette, b ruleBucket, countW, ruleW int) {
-	cnt := padLeft(strconv.Itoa(len(b.items)), countW)
-	if b.hasErr {
-		cnt = p.boldRed(cnt)
-	} else {
-		cnt = p.yellow(cnt)
-	}
+	cnt := p.boldRed(padLeft(strconv.Itoa(len(b.items)), countW))
 	fmt.Fprintf(w, "  %s  %s  %s\n", cnt, padRight(b.rule, ruleW), p.dim(summaryRuleContext(b.rule, b.items)))
 }
 
@@ -64,9 +58,6 @@ func groupSummaryRules(viols []model.Violation) []ruleBucket {
 		if b == nil {
 			b = &ruleBucket{rule: v.Rule}
 			byRule[v.Rule] = b
-		}
-		if !v.IsWarning() {
-			b.hasErr = true
 		}
 		b.items = append(b.items, v)
 	}
@@ -82,7 +73,7 @@ func sortSummaryBuckets(byRule map[string]*ruleBucket) []ruleBucket {
 		buckets = append(buckets, *b)
 	}
 	slices.SortFunc(buckets, func(a, b ruleBucket) int {
-		return cmp.Or(compareBoolDesc(a.hasErr, b.hasErr), cmp.Compare(len(b.items), len(a.items)), cmp.Compare(a.rule, b.rule))
+		return cmp.Or(cmp.Compare(len(b.items), len(a.items)), cmp.Compare(a.rule, b.rule))
 	})
 	return buckets
 }
@@ -154,15 +145,4 @@ func extractMaxCap(msg string) string {
 		return ""
 	}
 	return strings.TrimSpace(rest[:end])
-}
-
-func formatErrorWarnCounts(errors, warnings int, failOnWarn bool) string {
-	if errors == 0 && warnings == 0 {
-		return "0 violations"
-	}
-	out := fmt.Sprintf("%d %s · %d %s", errors, pluralWord(errors, "error", "errors"), warnings, pluralWord(warnings, "warning", "warnings"))
-	if errors == 0 && failOnWarn {
-		out += " (--fail-on-warn)"
-	}
-	return out
 }

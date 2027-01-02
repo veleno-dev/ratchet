@@ -187,7 +187,7 @@ func (s *replayState) evalWindowCheck(index int, headSHA string, rep model.Repor
 	}, s.cfg)
 	pt.BaseSHA = shortSHA(baseSHA)
 	pt.WinCommits = count
-	if !model.ShouldFail(wrep.Violations, false) {
+	if len(wrep.Violations) == 0 {
 		pt.Status = "PASS"
 		return nil
 	}

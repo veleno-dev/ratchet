@@ -19,24 +19,19 @@ export function renderOverview(root, data, handlers) {
 
 function describeOverview(data) {
   if (data.errors > 0) {
-    return data.errors + " blocking error(s) and " + data.warnings + " warning(s) across " + fmtInt(data.report.file_count) + " files.";
-  }
-  if (data.warnings > 0) {
-    return "No blocking structural errors. " + data.warnings + " advisory warning(s) detected in the current working tree.";
+    return data.errors + " error(s) across " + fmtInt(data.report.file_count) + " files.";
   }
   return "Clean snapshot across " + fmtInt(data.report.file_count) + " source files and " + fmtInt((data.report.all_dirs || []).length) + " directories.";
 }
 
 function renderMetricsStrip(data, rep, tail) {
   const errCls = data.errors > 0 ? "err" : "ok";
-  const warnCls = data.warnings > 0 ? "warn" : "";
   const testRatio = rep.prod_loc > 0 ? Math.round((rep.test_loc * 100) / rep.prod_loc) : 0;
   return (
     '<div class="metrics-strip">' +
       metricCell("Prod LOC", fmtInt(rep.prod_loc), fmtInt(rep.file_count) + " files", "") +
       metricCell("Test LOC", fmtInt(rep.test_loc), testRatio + "% of prod", "") +
       metricCell("Errors", fmtInt(data.errors), "blocking gate", errCls) +
-      metricCell("Warnings", fmtInt(data.warnings), "advisory", warnCls) +
       metricCell("Func p95", fmtInt(tail.p95 || 0) + " LOC", "max " + fmtInt(tail.max || 0) + " (n=" + fmtInt(tail.count || 0) + ")", "") +
       metricCell("Directories", fmtInt((rep.all_dirs || []).length), "cap " + fmtInt(data.caps.file_loc) + " LOC/file", "") +
     "</div>"
@@ -134,20 +129,18 @@ function renderTopFindings(data) {
   const rows = [];
   for (let i = 0; i < rules.length; i++) {
     const r = rules[i];
-    const badge = r.errors > 0 ? sevTag("error") : sevTag("warn");
     rows.push(
       '<tr class="clickable" data-jump-rule="' + esc(r.rule) + '">' +
-        "<td>" + badge + "</td>" +
+        "<td>" + sevTag("error") + "</td>" +
         '<td class="mono">' + esc(r.rule) + "</td>" +
         '<td class="num">' + fmtInt(r.errors) + "</td>" +
-        '<td class="num">' + fmtInt(r.warnings) + "</td>" +
       "</tr>"
     );
   }
   return (
     '<section class="section">' +
       '<h2>Findings by rule <span class="hint">click a rule to filter Findings</span></h2>' +
-      '<table class="data-table"><thead><tr><th>Level</th><th>Rule</th><th class="num">Errors</th><th class="num">Warnings</th></tr></thead><tbody>' + rows.join("") + "</tbody></table>" +
+      '<table class="data-table"><thead><tr><th>Level</th><th>Rule</th><th class="num">Errors</th></tr></thead><tbody>' + rows.join("") + "</tbody></table>" +
     "</section>"
   );
 }
@@ -174,13 +167,8 @@ export function renderFindings(root, data, filter, handlers) {
   const toolbar = (
     '<div class="toolbar">' +
       '<input class="input" id="f-search" type="search" placeholder="Filter file, rule, or message (/)" value="' + esc(filter.query) + '">' +
-      '<div class="seg-group">' +
-        segButton("all", "All (" + (data.violations || []).length + ")", filter.level) +
-        segButton("error", "Errors (" + data.errors + ")", filter.level) +
-        segButton("warn", "Warnings (" + data.warnings + ")", filter.level) +
-      "</div>" +
       '<select class="select" id="f-rule"><option value="">All rules</option>' + ruleOpts + "</select>" +
-      (filter.query || filter.rule || filter.level !== "all" ? '<button type="button" class="btn" id="f-clear">Reset</button>' : "") +
+      (filter.query || filter.rule ? '<button type="button" class="btn" id="f-clear">Reset</button>' : "") +
     "</div>"
   );
   root.innerHTML =
@@ -188,11 +176,6 @@ export function renderFindings(root, data, filter, handlers) {
     toolbar +
     '<div id="findings-table-wrap">' + renderViolationsTable(filtered, "No findings match the current filter.") + "</div>";
   bindFindingsEvents(root, data, filtered, filter, handlers);
-}
-
-function segButton(value, label, active) {
-  const cls = value === active ? "btn active" : "btn";
-  return '<button type="button" class="' + cls + '" data-level="' + value + '">' + esc(label) + "</button>";
 }
 
 function buildRuleOptions(counts, selected) {
@@ -210,8 +193,6 @@ function filterViolations(list, filter) {
   const out = [];
   for (let i = 0; i < list.length; i++) {
     const v = list[i];
-    const sev = v.severity || "error";
-    if (filter.level !== "all" && sev !== filter.level) continue;
     if (filter.rule && v.rule !== filter.rule) continue;
     if (q && !matchesQuery(v, q)) continue;
     out.push(v);
@@ -243,14 +224,7 @@ function bindFindingsEvents(root, data, initialFiltered, filter, handlers) {
     };
   }
   root.onclick = function onFindingsClick(event) {
-    const lvlBtn = event.target.closest("[data-level]");
-    if (lvlBtn) {
-      filter.level = lvlBtn.getAttribute("data-level");
-      handlers.rerender();
-      return;
-    }
     if (event.target.closest("#f-clear")) {
-      filter.level = "all";
       filter.rule = "";
       filter.query = "";
       handlers.rerender();

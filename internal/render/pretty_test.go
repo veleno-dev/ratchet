@@ -17,7 +17,7 @@ func TestPretty_DiagnosticLayout(t *testing.T) {
 		{Rule: "func-params", Severity: model.SeverityError, Target: "internal/analyze/quality.go:add", File: "internal/analyze/quality.go", Line: 3, Head: 6, Message: "add has 6 parameters (max 5)"},
 		{Rule: "test-name", Severity: model.SeverityError, Target: "internal/analyze/window_test.go:TestVeryLongVerboseTestNameWithoutSplits", File: "internal/analyze/window_test.go", Line: 3, Message: "test name TestVeryLongVerboseTestNameWithoutSplits is too verbose (6-word run (max 5))"},
 		{Rule: "file-import-weight", Severity: model.SeverityError, Target: "internal/lang/go_clones.go", File: "internal/lang/go_clones.go", Head: 43, Message: "internal/lang/go_clones.go uses 43 distinct imported symbols (max 40)"},
-		{Rule: "ast-clone", Severity: model.SeverityWarn, File: "cmd/ratchet/main.go", Line: 4, Message: "structural AST clone (12 lines) matches cmd/ratchet/main.go:1"},
+		{Rule: "ast-clone", Severity: model.SeverityError, File: "cmd/ratchet/main.go", Line: 4, Message: "structural AST clone (12 lines) matches cmd/ratchet/main.go:1"},
 	}
 
 	var buf bytes.Buffer
@@ -30,18 +30,18 @@ func TestPretty_DiagnosticLayout(t *testing.T) {
 		`FAIL  internal/analyze/quality.go:3: function "add" has excess parameters  [func-params]`,
 		"FAIL  internal/analyze/window_test.go:3: verbose test name  [test-name]",
 		"FAIL  internal/lang/go_clones.go: excess imported symbols  [file-import-weight]",
-		"WARN  cmd/ratchet/main.go:4: duplicate block matches :1  [ast-clone]",
-		"FAIL  4 errors, 1 warning in 5 files",
+		"FAIL  cmd/ratchet/main.go:4: duplicate block matches :1  [ast-clone]",
+		"FAIL  5 errors in 5 files",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("pretty scan missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "too ") || strings.Contains(out, " | ") {
-		t.Errorf("pretty scan must be compact without 'too X' or code snippets:\n%s", out)
+	if strings.Contains(out, "too ") || strings.Contains(out, " | ") || strings.Contains(out, "WARN") {
+		t.Errorf("pretty scan must be binary FAIL without 'too X' or snippets:\n%s", out)
 	}
-	if strings.Index(out, "internal/analyze/analyze.go") > strings.Index(out, "cmd/ratchet/main.go") {
-		t.Errorf("errors must appear before warnings:\n%s", out)
+	if strings.Index(out, "cmd/ratchet/main.go") > strings.Index(out, "internal/analyze/analyze.go") {
+		t.Errorf("findings must sort alphabetically by file:\n%s", out)
 	}
 }
 
@@ -62,7 +62,7 @@ func TestPretty_SummaryScorecard(t *testing.T) {
 	}
 	out := buf.String()
 	for _, want := range []string{
-		"FAIL  6 errors · 0 warnings",
+		"FAIL  6 errors",
 		"2  func-complexity",
 		"worst: ExtractGo (216/18)",
 		"2  test-name",

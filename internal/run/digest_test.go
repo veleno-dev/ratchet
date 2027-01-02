@@ -29,8 +29,8 @@ func TestRenderContractDigest_Sections(t *testing.T) {
 		"Freeze: legacy",
 		"Append-only: migrations/** (error)",
 		"Forbid imports: a/** -> b/**",
-		"Must be in sync: [a.yaml, b/] (warn)",
-		"Changed with: schema -> migrations (warn)",
+		"Must be in sync: [a.yaml, b/] (error)",
+		"Changed with: schema -> migrations (error)",
 		"Blocking quality rules:",
 		DigestEndMarker,
 	} {
@@ -51,8 +51,8 @@ func TestCheckDigestBytes_OptIn(t *testing.T) {
 	}
 	stale := DigestStartMarker + "\nold\n" + DigestEndMarker + "\n"
 	viol := CheckDigestBytes([]byte(stale), cfg, "AGENTS.md")
-	if viol == nil || viol.Rule != "contract-digest" || viol.Severity != "warn" {
-		t.Fatalf("expected contract-digest warn, got %+v", viol)
+	if viol == nil || viol.Rule != "contract-digest" || viol.Severity != "error" {
+		t.Fatalf("expected contract-digest error, got %+v", viol)
 	}
 }
 
@@ -141,14 +141,14 @@ func TestDiff_ContractsDigestAndBless(t *testing.T) {
 		t.Fatalf("expected append-only and contract-digest in output:\n%s", out.String())
 	}
 
-	runGitCmd(t, dir, "commit", "--amend", "-m", "modify append-only\n\nRatchet-Bless: append-only log.txt intentional rewrite")
+	runGitCmd(t, dir, "commit", "--amend", "-m", "modify append-only\n\nRatchet-Bless: append-only log.txt intentional rewrite\nRatchet-Bless: contract-digest AGENTS.md deferred refresh")
 	out.Reset()
 	code, err = Diff(&out, DiffOpts{Dir: dir, Base: "HEAD~1", Head: "HEAD", Format: "text"})
 	if err != nil || code != 0 {
 		t.Fatalf("expected blessed diff pass (code 0), got code=%d err=%v out=%s", code, err, out.String())
 	}
-	if strings.Contains(out.String(), "[append-only]") {
-		t.Fatalf("expected append-only suppressed by trailer:\n%s", out.String())
+	if strings.Contains(out.String(), "[append-only]") || strings.Contains(out.String(), "[contract-digest]") {
+		t.Fatalf("expected append-only and contract-digest suppressed by trailers:\n%s", out.String())
 	}
 }
 

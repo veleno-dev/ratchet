@@ -30,17 +30,15 @@ type FileEntry struct {
 }
 
 type RuleCount struct {
-	Rule     string `json:"rule"`
-	Errors   int    `json:"errors"`
-	Warnings int    `json:"warnings"`
-	Total    int    `json:"total"`
+	Rule   string `json:"rule"`
+	Errors int    `json:"errors"`
+	Total  int    `json:"total"`
 }
 
 type OverviewResponse struct {
 	Meta         RepoMeta           `json:"meta"`
 	Pass         bool               `json:"pass"`
 	Errors       int                `json:"errors"`
-	Warnings     int                `json:"warnings"`
 	Report       model.Report       `json:"report"`
 	Violations   []model.Violation  `json:"violations"`
 	Languages    []LangStat         `json:"languages"`
@@ -78,13 +76,11 @@ func buildOverview(dir, configPath, ref, version string) (OverviewResponse, erro
 	if err != nil {
 		return OverviewResponse{}, err
 	}
-	errCount, warnCount := model.CountBySeverity(scanRes.Violations)
 	meta := detectRepoMeta(dir, configPath, version)
 	return OverviewResponse{
 		Meta:         meta,
-		Pass:         !model.ShouldFail(scanRes.Violations, false),
-		Errors:       errCount,
-		Warnings:     warnCount,
+		Pass:         len(scanRes.Violations) == 0,
+		Errors:       len(scanRes.Violations),
 		Report:       scanRes.Report,
 		Violations:   scanRes.Violations,
 		Languages:    buildLangStats(scanRes.Report),
@@ -196,11 +192,7 @@ func buildRuleCounts(viols []model.Violation) []RuleCount {
 			entry = &RuleCount{Rule: v.Rule}
 			byRule[v.Rule] = entry
 		}
-		if v.IsWarning() {
-			entry.Warnings++
-		} else {
-			entry.Errors++
-		}
+		entry.Errors++
 		entry.Total++
 	}
 	out := make([]RuleCount, 0, len(byRule))
@@ -260,9 +252,9 @@ func coreRuleCatalog(cfg config.Config) []RuleInfo {
 		{ID: "protect", Category: "contract", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Strict file allowlist, count, and LOC caps on protected paths", Threshold: fmt.Sprintf("%d scope(s)", len(cfg.Protect))},
 		{ID: "forbid-import", Category: "contract", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Blocked dependency edges between path globs", Threshold: fmt.Sprintf("%d rule(s)", len(cfg.ForbidImports))},
 		{ID: "append-only", Category: "contract", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Existing bytes under append-only paths cannot be altered", Threshold: fmt.Sprintf("%d path(s)", len(cfg.AppendOnly))},
-		{ID: "must-be-in-sync", Category: "contract", Scope: "universal", DefaultMode: "warn", ActiveMode: "warn", Summary: "Files in a sync group must change together", Threshold: fmt.Sprintf("%d group(s)", len(cfg.MustBeInSync))},
-		{ID: "changed-with", Category: "contract", Scope: "universal", DefaultMode: "warn", ActiveMode: "warn", Summary: "Changing a watched path requires updating its peer path", Threshold: fmt.Sprintf("%d rule(s)", len(cfg.ChangedWith))},
-		{ID: "contract-digest", Category: "contract", Scope: "universal", DefaultMode: "warn", ActiveMode: "warn", Summary: "Contract block in AGENTS.md stays synced with ratchet.yaml"},
+		{ID: "must-be-in-sync", Category: "contract", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Files in a sync group must change together", Threshold: fmt.Sprintf("%d group(s)", len(cfg.MustBeInSync))},
+		{ID: "changed-with", Category: "contract", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Changing a watched path requires updating its peer path", Threshold: fmt.Sprintf("%d rule(s)", len(cfg.ChangedWith))},
+		{ID: "contract-digest", Category: "contract", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Contract block in AGENTS.md stays synced with ratchet.yaml"},
 		{ID: "window-bloat-budget", Category: "window", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Cumulative added LOC with low deletion ratio across window", Threshold: fmt.Sprintf("+%d LOC / <%d%% del", cfg.Window.MaxAdded, cfg.Window.MinDelPct)},
 		{ID: "window-file-creep", Category: "window", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Over-cap file growing across multiple commits in window", Threshold: fmt.Sprintf("+%d LOC / %d commits", cfg.Window.FileGrowth, cfg.Window.ChurnCommits)},
 		{ID: "window-dir-fanout", Category: "window", Scope: "universal", DefaultMode: "error", ActiveMode: "error", Summary: "Excessive new directories added with zero deletions", Threshold: fmt.Sprintf(">= %d new dirs", cfg.Window.MaxNewDirs)},

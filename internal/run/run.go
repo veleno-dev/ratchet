@@ -54,15 +54,14 @@ func EvalScan(opts ScanOpts) (ScanResult, error) {
 }
 
 type WindowOpts struct {
-	Dir        string
-	Ref        string
-	Base       string
-	Head       string
-	Commits    int
-	Since      string
-	Config     string
-	Format     string
-	FailOnWarn bool
+	Dir     string
+	Ref     string
+	Base    string
+	Head    string
+	Commits int
+	Since   string
+	Config  string
+	Format  string
 }
 
 func resolveWindow(cliCommits int, cliSince string, cfg config.Config) (commits int, since time.Duration, sinceLabel string, err error) {
@@ -169,13 +168,12 @@ func Window(out io.Writer, opts WindowOpts) (int, error) {
 		return 0, nil
 	}
 	if err := render.Window(out, render.WindowInput{
-		Format:     opts.Format,
-		Report:     wrep,
-		FailOnWarn: opts.FailOnWarn,
+		Format: opts.Format,
+		Report: wrep,
 	}); err != nil {
 		return 2, err
 	}
-	if model.ShouldFail(wrep.Violations, opts.FailOnWarn) {
+	if len(wrep.Violations) > 0 {
 		return 1, nil
 	}
 	return 0, nil

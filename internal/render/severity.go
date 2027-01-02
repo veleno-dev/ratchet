@@ -15,24 +15,6 @@ func isQualityRule(rule string) bool {
 	return ok
 }
 
-func severityTag(v model.Violation) string {
-	if v.IsWarning() {
-		return "WARN"
-	}
-	return "FAIL"
-}
-
-func splitBySeverity(viols []model.Violation) (errs, warns []model.Violation) {
-	for _, v := range viols {
-		if v.IsWarning() {
-			warns = append(warns, v)
-		} else {
-			errs = append(errs, v)
-		}
-	}
-	return errs, warns
-}
-
 func formatViolationMessage(v model.Violation) string {
 	if v.File != "" && v.Line > 0 && !strings.Contains(v.Message, v.File) {
 		return fmt.Sprintf("%s:%d: %s", v.File, v.Line, v.Message)
@@ -42,7 +24,7 @@ func formatViolationMessage(v model.Violation) string {
 
 func renderViolationsText(w io.Writer, viols []model.Violation) {
 	for _, v := range viols {
-		fmt.Fprintf(w, "  [%s] [%s] %s\n", severityTag(v), v.Rule, formatViolationMessage(v))
+		fmt.Fprintf(w, "  [FAIL] [%s] %s\n", v.Rule, formatViolationMessage(v))
 		if v.Fix != "" {
 			fmt.Fprintf(w, "    FIX: %s\n", v.Fix)
 		}
@@ -71,23 +53,14 @@ func renderQualitySection(w io.Writer, viols []model.Violation) {
 	renderViolationsText(w, qualityViols)
 }
 
-func renderAgentList(w io.Writer, scope, reverify string, viols []model.Violation, failOnWarn bool) {
-	errors, warnings := model.CountBySeverity(viols)
-	if errors == 0 && warnings == 0 {
+func renderAgentList(w io.Writer, scope, reverify string, viols []model.Violation) {
+	if len(viols) == 0 {
 		fmt.Fprintf(w, "RATCHET PASS (%s)\n", scope)
 		return
 	}
-	if !model.ShouldFail(viols, failOnWarn) {
-		fmt.Fprintf(w, "RATCHET PASS (%d warning(s), %s)\n\n", warnings, scope)
-	} else if errors == 0 {
-		fmt.Fprintf(w, "RATCHET FAIL (%d warning(s), %s)\n\n", warnings, scope)
-	} else if warnings == 0 {
-		fmt.Fprintf(w, "RATCHET FAIL (%d issue(s), %s)\n\n", errors, scope)
-	} else {
-		fmt.Fprintf(w, "RATCHET FAIL (%d error(s), %d warning(s), %s)\n\n", errors, warnings, scope)
-	}
+	fmt.Fprintf(w, "RATCHET FAIL (%d issue(s), %s)\n\n", len(viols), scope)
 	for i, v := range viols {
-		fmt.Fprintf(w, "%d. [%s] [%s] %s\n", i+1, severityTag(v), v.Rule, formatViolationMessage(v))
+		fmt.Fprintf(w, "%d. [FAIL] [%s] %s\n", i+1, v.Rule, formatViolationMessage(v))
 		if v.Fix != "" {
 			fmt.Fprintf(w, "   FIX: %s\n", v.Fix)
 		}
@@ -96,10 +69,6 @@ func renderAgentList(w io.Writer, scope, reverify string, viols []model.Violatio
 }
 
 func formatGHAnnotation(v model.Violation) string {
-	level := "error"
-	if v.IsWarning() {
-		level = "warning"
-	}
 	var meta []string
 	if v.File != "" {
 		meta = append(meta, "file="+v.File)
@@ -108,19 +77,18 @@ func formatGHAnnotation(v model.Violation) string {
 		meta = append(meta, fmt.Sprintf("line=%d", v.Line))
 	}
 	meta = append(meta, "title=ratchet/"+v.Rule)
-
 	text := v.Message
 	if v.Fix != "" {
 		text += " | FIX: " + v.Fix
 	}
-	return fmt.Sprintf("::%s %s::%s", level, strings.Join(meta, ","), escapeGH(text))
+	return fmt.Sprintf("::error %s::%s", strings.Join(meta, ","), escapeGH(text))
 }
 
-func renderGitHub(w io.Writer, scope, reverify string, viols []model.Violation, failOnWarn bool) {
+func renderGitHub(w io.Writer, scope, reverify string, viols []model.Violation) {
 	for _, v := range viols {
 		fmt.Fprintln(w, formatGHAnnotation(v))
 	}
-	renderAgentList(w, scope, reverify, viols, failOnWarn)
+	renderAgentList(w, scope, reverify, viols)
 
 	summaryPath := os.Getenv("GITHUB_STEP_SUMMARY")
 	if summaryPath == "" {
@@ -131,7 +99,7 @@ func renderGitHub(w io.Writer, scope, reverify string, viols []model.Violation, 
 		return
 	}
 	defer f.Close()
-	writeStepSummary(f, scope, reverify, viols, failOnWarn)
+	writeStepSummary(f, scope, reverify, viols)
 }
 
 func appendStepSummaryNote(note string) {
@@ -147,33 +115,20 @@ func appendStepSummaryNote(note string) {
 	fmt.Fprintf(f, "\nnote: %s\n", note)
 }
 
-func writeStepSummary(w io.Writer, scope, reverify string, viols []model.Violation, failOnWarn bool) {
-	errViols, warnViols := splitBySeverity(viols)
-	if len(errViols) == 0 && len(warnViols) == 0 {
+func writeStepSummary(w io.Writer, scope, reverify string, viols []model.Violation) {
+	if len(viols) == 0 {
 		fmt.Fprintf(w, "### ratchet: PASS (%s)\n", scope)
 		return
 	}
-	if !model.ShouldFail(viols, failOnWarn) {
-		fmt.Fprintf(w, "### ratchet: PASS (%d warning(s), %s)\n\n", len(warnViols), scope)
-	} else {
-		fmt.Fprintf(w, "### ratchet: FAIL — %d error(s), %d warning(s) (%s)\n\n", len(errViols), len(warnViols), scope)
-	}
-	writeSummarySection(w, "Errors", errViols)
-	writeSummarySection(w, "Warnings", warnViols)
-	fmt.Fprintf(w, "\nRe-verify locally: `%s`\n", reverify)
-}
-
-func writeSummarySection(w io.Writer, heading string, viols []model.Violation) {
-	if len(viols) == 0 {
-		return
-	}
-	fmt.Fprintf(w, "#### %s (%d)\n", heading, len(viols))
+	fmt.Fprintf(w, "### ratchet: FAIL — %d error(s) (%s)\n\n", len(viols), scope)
+	fmt.Fprintf(w, "#### Errors (%d)\n", len(viols))
 	for i, v := range viols {
 		fmt.Fprintf(w, "%d. **`[%s]`** %s\n", i+1, v.Rule, formatViolationMessage(v))
 		if v.Fix != "" {
 			fmt.Fprintf(w, "   - **Fix:** %s\n", v.Fix)
 		}
 	}
+	fmt.Fprintf(w, "\nRe-verify locally: `%s`\n", reverify)
 }
 
 func escapeGH(s string) string {
@@ -183,36 +138,16 @@ func escapeGH(s string) string {
 	return s
 }
 
-func scanOutcomeLine(viols []model.Violation, failOnWarn bool) string {
-	errors, warnings := model.CountBySeverity(viols)
-	if errors == 0 && warnings == 0 {
+func scanOutcomeLine(viols []model.Violation) string {
+	if len(viols) == 0 {
 		return "PASS: 0 violations"
 	}
-	if !model.ShouldFail(viols, failOnWarn) {
-		return fmt.Sprintf("PASS (%d warning(s))", warnings)
-	}
-	if errors == 0 {
-		return fmt.Sprintf("FAIL: %d warning(s) (--fail-on-warn)", warnings)
-	}
-	if warnings == 0 {
-		return fmt.Sprintf("FAIL: %d violation(s)", errors)
-	}
-	return fmt.Sprintf("FAIL: %d error(s), %d warning(s)", errors, warnings)
+	return fmt.Sprintf("FAIL: %d violation(s)", len(viols))
 }
 
-func diffOutcomeLine(viols []model.Violation, failOnWarn bool, passZero, failErrOnly string) string {
-	errors, warnings := model.CountBySeverity(viols)
-	if errors == 0 && warnings == 0 {
+func diffOutcomeLine(viols []model.Violation, passZero, failErrOnly string) string {
+	if len(viols) == 0 {
 		return passZero
 	}
-	if !model.ShouldFail(viols, failOnWarn) {
-		return fmt.Sprintf("PASS (%d warning(s)):", warnings)
-	}
-	if errors == 0 {
-		return fmt.Sprintf("FAIL: %d warning(s) (--fail-on-warn):", warnings)
-	}
-	if warnings == 0 {
-		return fmt.Sprintf(failErrOnly, errors)
-	}
-	return fmt.Sprintf("FAIL: %d error(s), %d warning(s):", errors, warnings)
+	return fmt.Sprintf(failErrOnly, len(viols))
 }

@@ -13,13 +13,12 @@ import (
 )
 
 type DiffOpts struct {
-	Dir        string
-	Base       string
-	Head       string
-	FreezeCSV  string
-	Config     string
-	Format     string
-	FailOnWarn bool
+	Dir       string
+	Base      string
+	Head      string
+	FreezeCSV string
+	Config    string
+	Format    string
 }
 
 func loadSourceFiles(dir, ref string, excludes []string) ([]model.SourceFile, error) {
@@ -306,11 +305,10 @@ func Diff(out io.Writer, opts DiffOpts) (int, error) {
 		BaseReport: result.BaseReport,
 		HeadReport: result.HeadReport,
 		Violations: result.Violations,
-		FailOnWarn: opts.FailOnWarn,
 	}); err != nil {
 		return 2, err
 	}
-	if model.ShouldFail(result.Violations, opts.FailOnWarn) {
+	if len(result.Violations) > 0 {
 		return 1, nil
 	}
 	return 0, nil

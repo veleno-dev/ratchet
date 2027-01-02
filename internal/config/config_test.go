@@ -250,11 +250,11 @@ func TestQualityYAML_DefaultsAndOverrides(t *testing.T) {
 		{"pkg-hub", "error"},
 		{"pkg-island", "error"},
 		{"file-import-weight", "error"},
-		{"churn-hotspot", "warn"},
-		{"temp-spike", "warn"},
-		{"temporal-coupling", "warn"},
-		{"ref-drop", "warn"},
-		{"ref-explosion", "warn"},
+		{"churn-hotspot", "off"},
+		{"temp-spike", "off"},
+		{"temporal-coupling", "off"},
+		{"ref-drop", "off"},
+		{"ref-explosion", "off"},
 	}
 	for _, tc := range defaultModes {
 		if got := def.RuleMode(tc.rule); got != tc.want {
@@ -267,16 +267,16 @@ func TestQualityYAML_DefaultsAndOverrides(t *testing.T) {
 version: 1
 quality:
   mode: "error"
-  test_name: "warn"
+  test_name: "off"
   func_tail: "off"
-  ast_clone: "warn"
+  ast_clone: "error"
   near_duplicate: "off"
-  pkg_hub: "warn"
+  pkg_hub: "error"
   pkg_island: "off"
-  file_import_weight: "warn"
+  file_import_weight: "error"
   churn_hotspot: "error"
   temp_spike: "off"
-  temporal_coupling: "warn"
+  temporal_coupling: "error"
   ref_drop: "error"
   ref_explosion: "off"
   max_cognitive: 12
@@ -311,21 +311,21 @@ quality:
 		want string
 	}{
 		{"forbidden-suffix", "error"},
-		{"test-name", "warn"},
+		{"test-name", "off"},
 		{"telescoping-wrapper", "error"},
 		{"file-hygiene", "error"},
 		{"code-golf", "error"},
 		{"func-complexity", "error"},
 		{"func-params", "error"},
 		{"func-tail", "off"},
-		{"ast-clone", "warn"},
+		{"ast-clone", "error"},
 		{"near-duplicate", "off"},
-		{"pkg-hub", "warn"},
+		{"pkg-hub", "error"},
 		{"pkg-island", "off"},
-		{"file-import-weight", "warn"},
+		{"file-import-weight", "error"},
 		{"churn-hotspot", "error"},
 		{"temp-spike", "off"},
-		{"temporal-coupling", "warn"},
+		{"temporal-coupling", "error"},
 		{"ref-drop", "error"},
 		{"ref-explosion", "off"},
 	}
@@ -403,12 +403,12 @@ func TestQualityYAML_InvalidModeRejected(t *testing.T) {
 
 func TestQualityJSON_RuleModesNormalized(t *testing.T) {
 	var q Quality
-	raw := `{"rule_modes":{"code_golf":"warn","py_broad_except":"error"}}`
+	raw := `{"rule_modes":{"code_golf":"off","py_broad_except":"error"}}`
 	if err := json.Unmarshal([]byte(raw), &q); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
-	if got := q.RuleMode("code-golf"); got != "warn" {
-		t.Errorf("pre-Validate RuleMode(code-golf) = %q, want warn", got)
+	if got := q.RuleMode("code-golf"); got != "off" {
+		t.Errorf("pre-Validate RuleMode(code-golf) = %q, want off", got)
 	}
 	if err := q.Validate(); err != nil {
 		t.Fatalf("Validate failed: %v", err)
@@ -416,8 +416,8 @@ func TestQualityJSON_RuleModesNormalized(t *testing.T) {
 	if _, rawExists := q.RuleModes["code_golf"]; rawExists {
 		t.Errorf("expected snake_case key removed after Validate: %+v", q.RuleModes)
 	}
-	if got := q.RuleModes["code-golf"]; got != "warn" {
-		t.Errorf("RuleModes[code-golf] = %q, want warn", got)
+	if got := q.RuleModes["code-golf"]; got != "off" {
+		t.Errorf("RuleModes[code-golf] = %q, want off", got)
 	}
 	if got := q.RuleMode("py-broad-except"); got != "error" {
 		t.Errorf("RuleMode(py-broad-except) = %q, want error", got)

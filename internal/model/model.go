@@ -14,7 +14,6 @@ const (
 
 const (
 	SeverityError = "error"
-	SeverityWarn  = "warn"
 )
 
 type SourceFile struct {
@@ -186,29 +185,6 @@ type Violation struct {
 	Fix      string `json:"fix,omitempty"`
 	Base     int    `json:"base,omitempty"`
 	Head     int    `json:"head,omitempty"`
-}
-
-func (v Violation) IsWarning() bool {
-	return v.Severity == SeverityWarn
-}
-
-func CountBySeverity(viols []Violation) (errors, warnings int) {
-	for _, v := range viols {
-		if v.IsWarning() {
-			warnings++
-		} else {
-			errors++
-		}
-	}
-	return errors, warnings
-}
-
-func ShouldFail(viols []Violation, failOnWarn bool) bool {
-	errors, warnings := CountBySeverity(viols)
-	if errors > 0 {
-		return true
-	}
-	return failOnWarn && warnings > 0
 }
 
 func (r Report) OverCapCmdBins(maxCmdLOC int) []string {

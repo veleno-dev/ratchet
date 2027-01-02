@@ -27,7 +27,7 @@ func (q Quality) RuleMode(rule string) string {
 }
 
 func validQualityMode(mode string) bool {
-	return mode == "" || mode == "off" || mode == "warn" || mode == "error"
+	return mode == "" || mode == "off" || mode == "error"
 }
 
 func qualityIntPointers(q *Quality) map[string]*int {
@@ -70,7 +70,7 @@ func qualityIntPointers(q *Quality) map[string]*int {
 
 func (q Quality) Validate() error {
 	if !validQualityMode(q.Mode) {
-		return fmt.Errorf("quality.mode: invalid mode %q (expected off, warn, or error)", q.Mode)
+		return fmt.Errorf("quality.mode: invalid mode %q (expected off or error)", q.Mode)
 	}
 	cat := rules.Load()
 	keys := make([]string, 0, len(q.RuleModes))
@@ -85,7 +85,7 @@ func (q Quality) Validate() error {
 		}
 		mode := q.RuleModes[k]
 		if !validQualityMode(mode) {
-			return fmt.Errorf("quality.%s: invalid mode %q (expected off, warn, or error)", strings.ReplaceAll(id, "-", "_"), mode)
+			return fmt.Errorf("quality.%s: invalid mode %q (expected off or error)", strings.ReplaceAll(id, "-", "_"), mode)
 		}
 		if k != id {
 			delete(q.RuleModes, k)

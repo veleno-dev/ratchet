@@ -59,22 +59,19 @@ func (s *server) handleDiff(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
 	}
-	errCount, warnCount := model.CountBySeverity(result.Violations)
 	writeJSON(w, http.StatusOK, struct {
 		BaseRef    string            `json:"base_ref"`
 		HeadRef    string            `json:"head_ref"`
 		Pass       bool              `json:"pass"`
 		Errors     int               `json:"errors"`
-		Warnings   int               `json:"warnings"`
 		BaseReport model.Report      `json:"base_report"`
 		HeadReport model.Report      `json:"head_report"`
 		Violations []model.Violation `json:"violations"`
 	}{
 		BaseRef:    result.BaseRef,
 		HeadRef:    result.HeadRef,
-		Pass:       !model.ShouldFail(result.Violations, false),
-		Errors:     errCount,
-		Warnings:   warnCount,
+		Pass:       len(result.Violations) == 0,
+		Errors:     len(result.Violations),
 		BaseReport: result.BaseReport,
 		HeadReport: result.HeadReport,
 		Violations: result.Violations,
@@ -103,18 +100,15 @@ func (s *server) handleWindow(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
 	}
-	errCount, warnCount := model.CountBySeverity(wrep.Violations)
 	writeJSON(w, http.StatusOK, struct {
 		HasHistory bool `json:"has_history"`
 		Pass       bool `json:"pass"`
 		Errors     int  `json:"errors"`
-		Warnings   int  `json:"warnings"`
 		Report     any  `json:"report"`
 	}{
 		HasHistory: ok,
-		Pass:       !model.ShouldFail(wrep.Violations, false),
-		Errors:     errCount,
-		Warnings:   warnCount,
+		Pass:       len(wrep.Violations) == 0,
+		Errors:     len(wrep.Violations),
 		Report:     wrep,
 	})
 }

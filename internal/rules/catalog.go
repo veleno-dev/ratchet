@@ -56,7 +56,7 @@ func (c Catalog) DefaultMode(id string) string {
 	if r, ok := c.Lookup(id); ok && r.DefaultMode != "" {
 		return r.DefaultMode
 	}
-	return "warn"
+	return "error"
 }
 
 func (c Catalog) AllIDs() []string {
@@ -126,7 +126,7 @@ func finalizeCatalog(cat Catalog) (Catalog, error) {
 			return Catalog{}, fmt.Errorf("rules.yaml: duplicate rule %q", r.ID)
 		}
 		switch r.DefaultMode {
-		case "error", "warn", "off":
+		case "error", "off":
 		default:
 			return Catalog{}, fmt.Errorf("rules.yaml: rule %q invalid default_mode %q", r.ID, r.DefaultMode)
 		}

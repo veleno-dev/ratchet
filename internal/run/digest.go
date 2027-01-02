@@ -127,7 +127,7 @@ func writeDigestSyncGroups(b *strings.Builder, rules []config.SyncGroupRule) {
 		}
 		mode := rule.Mode
 		if mode == "" {
-			mode = model.SeverityWarn
+			mode = model.SeverityError
 		}
 		items = append(items, fmt.Sprintf("[%s] (%s)", strings.Join(rule.Paths, ", "), mode))
 	}
@@ -144,7 +144,7 @@ func writeDigestChangedWith(b *strings.Builder, rules []config.ChangedWithRule) 
 		}
 		mode := rule.Mode
 		if mode == "" {
-			mode = model.SeverityWarn
+			mode = model.SeverityError
 		}
 		items = append(items, fmt.Sprintf("%s -> %s (%s)", rule.When, rule.Expect, mode))
 	}
@@ -177,7 +177,7 @@ func CheckDigestBytes(data []byte, cfg config.Config, filePath string) *model.Vi
 	}
 	return &model.Violation{
 		Rule:     "contract-digest",
-		Severity: model.SeverityWarn,
+		Severity: model.SeverityError,
 		Target:   filePath,
 		File:     filePath,
 		Message:  fmt.Sprintf("%s contract digest is out of date with ratchet.yaml", filePath),

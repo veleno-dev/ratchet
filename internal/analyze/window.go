@@ -238,19 +238,7 @@ type violationKey struct {
 func errorViolationsByKey(viols []model.Violation) map[violationKey]model.Violation {
 	out := map[violationKey]model.Violation{}
 	for _, v := range viols {
-		if !v.IsWarning() {
-			out[violationKey{rule: v.Rule, target: v.Target}] = v
-		}
-	}
-	return out
-}
-
-func warningsOnly(viols []model.Violation) []model.Violation {
-	var out []model.Violation
-	for _, v := range viols {
-		if v.IsWarning() {
-			out = append(out, v)
-		}
+		out[violationKey{rule: v.Rule, target: v.Target}] = v
 	}
 	return out
 }
@@ -323,12 +311,12 @@ func GateWindowPR(baseWin, headWin WindowReport, prAdded, prDeleted int) (Window
 		return headWin, false
 	}
 	if prAdded == 0 && prDeleted == 0 {
-		headWin.Violations = warningsOnly(headWin.Violations)
+		headWin.Violations = nil
 		headWin.PRNote = "base window red, PR changes no prod code"
 		return headWin, true
 	}
 	if prDeleted > prAdded || errorImproved(baseWin, headWin, baseErrors, headErrors) {
-		headWin.Violations = warningsOnly(headWin.Violations)
+		headWin.Violations = nil
 		headWin.PRNote = "base window red, PR strictly improved breached target / net-negative prod LOC"
 		return headWin, true
 	}

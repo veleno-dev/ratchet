@@ -13,9 +13,8 @@ import (
 )
 
 type diagRenderOpts struct {
-	viols      []model.Violation
-	failOnWarn bool
-	ctx        string
+	viols []model.Violation
+	ctx   string
 }
 
 var staticRuleHeadlines = map[string]string{
@@ -30,18 +29,14 @@ var staticRuleHeadlines = map[string]string{
 }
 
 func renderScanPretty(w io.Writer, in ScanInput, color bool) error {
-	renderDiagnostics(w, palette{color: color}, diagRenderOpts{
-		viols: in.Violations, failOnWarn: in.FailOnWarn,
-	})
+	renderDiagnostics(w, palette{color: color}, diagRenderOpts{viols: in.Violations})
 	return nil
 }
 
 func renderDiffPretty(w io.Writer, in DiffInput, color bool) error {
 	p := palette{color: color}
 	ctx := fmt.Sprintf("%s → %s, prod LOC %s", in.BaseRef, in.HeadRef, colorSignedDelta(p, in.HeadReport.ProdLOC-in.BaseReport.ProdLOC))
-	renderDiagnostics(w, p, diagRenderOpts{
-		viols: in.Violations, failOnWarn: in.FailOnWarn, ctx: ctx,
-	})
+	renderDiagnostics(w, p, diagRenderOpts{viols: in.Violations, ctx: ctx})
 	return nil
 }
 
@@ -52,9 +47,7 @@ func renderWindowPretty(w io.Writer, scope string, in WindowInput, color bool) e
 	if rep.PRNote != "" {
 		fmt.Fprintln(w, p.dim("note: "+rep.PRNote))
 	}
-	renderDiagnostics(w, p, diagRenderOpts{
-		viols: rep.Violations, failOnWarn: in.FailOnWarn, ctx: ctx,
-	})
+	renderDiagnostics(w, p, diagRenderOpts{viols: rep.Violations, ctx: ctx})
 	return nil
 }
 
@@ -69,48 +62,30 @@ func renderDiagnostics(w io.Writer, p palette, opts diagRenderOpts) {
 	}
 	ordered := slices.Clone(opts.viols)
 	slices.SortStableFunc(ordered, func(a, b model.Violation) int {
-		return cmp.Or(compareBoolDesc(!a.IsWarning(), !b.IsWarning()), cmp.Compare(violationFileKey(a), violationFileKey(b)), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Rule, b.Rule))
+		return cmp.Or(cmp.Compare(violationFileKey(a), violationFileKey(b)), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Rule, b.Rule))
 	})
 	for _, v := range ordered {
 		writeDiagnostic(w, p, v)
 	}
 	fmt.Fprintln(w)
-	writeDiagFooter(w, p, ordered, opts.failOnWarn, opts.ctx)
-}
-
-func compareBoolDesc(a, b bool) int {
-	if a == b {
-		return 0
-	}
-	if a {
-		return -1
-	}
-	return 1
+	writeDiagFooter(w, p, ordered, opts.ctx)
 }
 
 func writeDiagnostic(w io.Writer, p palette, v model.Violation) {
-	sev := p.boldRed("FAIL")
-	if v.IsWarning() {
-		sev = p.yellow("WARN")
-	}
 	loc := violationFileKey(v)
 	if v.Line > 0 {
 		loc += ":" + strconv.Itoa(v.Line)
 	}
-	fmt.Fprintf(w, "%s  %s %s  %s\n", sev, p.boldCyan(loc+":"), diagnosticHeadline(v), p.dim("["+v.Rule+"]"))
+	fmt.Fprintf(w, "%s  %s %s  %s\n", p.boldRed("FAIL"), p.boldCyan(loc+":"), diagnosticHeadline(v), p.dim("["+v.Rule+"]"))
 }
 
-func writeDiagFooter(w io.Writer, p palette, viols []model.Violation, failOnWarn bool, ctx string) {
-	errors, warnings := model.CountBySeverity(viols)
-	status := p.boldGreen("PASS")
-	if model.ShouldFail(viols, failOnWarn) {
-		status = p.boldRed("FAIL")
-	}
+func writeDiagFooter(w io.Writer, p palette, viols []model.Violation, ctx string) {
 	seen := make(map[string]bool)
 	for _, v := range viols {
 		seen[violationFileKey(v)] = true
 	}
-	line := fmt.Sprintf("%s  %s in %d %s", status, formatCompactCounts(errors, warnings, failOnWarn), len(seen), pluralWord(len(seen), "file", "files"))
+	n := len(viols)
+	line := fmt.Sprintf("%s  %d %s in %d %s", p.boldRed("FAIL"), n, pluralWord(n, "error", "errors"), len(seen), pluralWord(len(seen), "file", "files"))
 	if ctx != "" {
 		line += "  " + p.dim("("+ctx+")")
 	}
@@ -195,23 +170,6 @@ func stripLocationPrefix(v model.Violation) string {
 		msg = strings.TrimPrefix(strings.TrimPrefix(msg, v.Target+": "), v.Target+" ")
 	}
 	return strings.TrimSpace(msg)
-}
-
-func formatCompactCounts(errors, warnings int, failOnWarn bool) string {
-	errWord := pluralWord(errors, "error", "errors")
-	warnWord := pluralWord(warnings, "warning", "warnings")
-	switch {
-	case errors == 0 && warnings == 0:
-		return "0 errors"
-	case errors == 0 && failOnWarn:
-		return fmt.Sprintf("%d %s (--fail-on-warn)", warnings, warnWord)
-	case errors == 0:
-		return fmt.Sprintf("%d %s", warnings, warnWord)
-	case warnings == 0:
-		return fmt.Sprintf("%d %s", errors, errWord)
-	default:
-		return fmt.Sprintf("%d %s, %d %s", errors, errWord, warnings, warnWord)
-	}
 }
 
 func pluralWord(n int, singular, plural string) string {

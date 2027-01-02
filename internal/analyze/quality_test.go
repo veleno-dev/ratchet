@@ -372,7 +372,7 @@ func complexFunc(a, b, c, d, e, f, g int) int {
 	cfg := config.Default()
 	cfg.Quality.MaxCognitive = 2
 	cfg.Quality.MaxParams = 5
-	cfg.Quality.Mode = "warn"
+	cfg.Quality.Mode = "error"
 	cfg.Quality.SetRuleMode("forbidden-suffix", "error")
 	cfg.Quality.SetRuleMode("code-golf", "off")
 
@@ -385,8 +385,8 @@ func complexFunc(a, b, c, d, e, f, g int) int {
 		t.Fatalf("forbidden-suffix got %+v, want AddedImpl as error", suffix)
 	}
 	comp := filterRule(viols, "func-complexity")
-	if len(comp) != 1 || comp[0].Base != 3 || comp[0].Head != 6 || comp[0].Severity != model.SeverityWarn {
-		t.Fatalf("func-complexity got %+v, want 3->6 warn", comp)
+	if len(comp) != 1 || comp[0].Base != 3 || comp[0].Head != 6 || comp[0].Severity != model.SeverityError {
+		t.Fatalf("func-complexity got %+v, want 3->6 error", comp)
 	}
 	params := filterRule(viols, "func-params")
 	if len(params) != 1 || params[0].Base != 6 || params[0].Head != 7 {

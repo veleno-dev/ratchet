@@ -38,12 +38,12 @@ func TestEvaluateContracts_SyncGroup(t *testing.T) {
 		{Paths: []string{"api/spec.yaml", "internal/api"}, Reason: "keep aligned"},
 	}
 
-	t.Run("one changed triggers warn", func(t *testing.T) {
+	t.Run("one changed triggers error", func(t *testing.T) {
 		viols := EvaluateContracts(ContractDiffInput{ChangedFiles: []string{"api/spec.yaml"}}, cfg)
 		if len(viols) != 1 {
 			t.Fatalf("got %d violations, want 1", len(viols))
 		}
-		if viols[0].Rule != "must-be-in-sync" || viols[0].Severity != model.SeverityWarn {
+		if viols[0].Rule != "must-be-in-sync" || viols[0].Severity != model.SeverityError {
 			t.Fatalf("unexpected violation: %+v", viols[0])
 		}
 	})
@@ -192,8 +192,8 @@ func TestApplyBless_SuppressAndStale(t *testing.T) {
 	if out[0].Rule != "file-loc" || out[0].Target != "big.go" {
 		t.Fatalf("expected unblessed file-loc first, got %+v", out[0])
 	}
-	if out[1].Rule != "stale-bless" || out[1].Severity != model.SeverityWarn {
-		t.Fatalf("expected stale-bless warning second, got %+v", out[1])
+	if out[1].Rule != "stale-bless" || out[1].Severity != model.SeverityError {
+		t.Fatalf("expected stale-bless error second, got %+v", out[1])
 	}
 }
 

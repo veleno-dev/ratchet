@@ -46,23 +46,23 @@ rules:
     summary: Near-duplicate production files by normalized lines
   - id: churn-hotspot
     scope: universal
-    default_mode: warn
+    default_mode: off
     summary: Frequently churned complex or large files
   - id: temp-spike
     scope: universal
-    default_mode: warn
+    default_mode: off
     summary: Sudden recent commit spike on an existing file
   - id: temporal-coupling
     scope: universal
-    default_mode: warn
+    default_mode: off
     summary: Files co-changing frequently without a code edge
   - id: ref-drop
     scope: universal
-    default_mode: warn
+    default_mode: off
     summary: Existing file or type with sharply dropped inbound references
   - id: ref-explosion
     scope: universal
-    default_mode: warn
+    default_mode: off
     summary: Brand-new file or type with high inbound fan-in
 
   - id: forbidden-suffix
