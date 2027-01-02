@@ -79,6 +79,7 @@ type ScanInput struct {
 	Violations []model.Violation
 	Config     config.Config
 	FailOnWarn bool
+	ShowAll    bool
 }
 
 type DiffInput struct {
@@ -102,7 +103,7 @@ func Scan(w io.Writer, in ScanInput) error {
 	pass := !model.ShouldFail(viols, failOnWarn)
 	switch resolveFormat(w, format) {
 	case "pretty":
-		return renderScanPretty(w, in, prettyColor(format))
+		return renderScanPretty(w, in, prettyColor())
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -235,7 +236,7 @@ func Diff(w io.Writer, in DiffInput) error {
 	pass := !model.ShouldFail(viols, failOnWarn)
 	switch resolveFormat(w, format) {
 	case "pretty":
-		return renderDiffPretty(w, in, prettyColor(format))
+		return renderDiffPretty(w, in, prettyColor())
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -292,7 +293,7 @@ func formatRuleCounts(m map[string]int) string {
 func Replay(w io.Writer, format string, res ReplayResult) error {
 	switch resolveFormat(w, format) {
 	case "pretty":
-		return renderReplayPretty(w, res, prettyColor(format))
+		return renderReplayPretty(w, res, prettyColor())
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -387,7 +388,7 @@ func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn boo
 	pass := !model.ShouldFail(rep.Violations, failOnWarn)
 	switch resolveFormat(w, format) {
 	case "pretty":
-		return renderWindowPretty(w, scope, rep, failOnWarn, prettyColor(format))
+		return renderWindowPretty(w, scope, rep, failOnWarn, prettyColor())
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")

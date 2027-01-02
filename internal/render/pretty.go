@@ -3,7 +3,7 @@ package render
 import (
 	"fmt"
 	"io"
-	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -11,226 +11,212 @@ import (
 	"github.com/veleno-dev/ratchet/internal/model"
 )
 
-const (
-	maxTargetWidth = 42
-	maxRuleWidth   = 24
-	statusWidth    = 6
-)
-
-type violationRow struct {
-	target  string
-	rule    string
-	detail  string
-	fix     string
-	isError bool
+type prettyWriter struct {
+	w         io.Writer
+	p         palette
+	width     int
+	showAll   bool
+	showFixes bool
 }
 
-type ruleCount struct {
-	rule  string
-	count int
+func newPrettyWriter(w io.Writer, color, showAll, showFixes bool) prettyWriter {
+	return prettyWriter{
+		w:         w,
+		p:         palette{color: color},
+		width:     termWidth(w),
+		showAll:   showAll,
+		showFixes: showFixes,
+	}
 }
 
 func renderScanPretty(w io.Writer, in ScanInput, color bool) error {
-	p := palette{color: color}
+	pw := newPrettyWriter(w, color, in.ShowAll, in.FailOnWarn)
 	rep := in.Report
-	header := fmt.Sprintf("%s  %s files · %s prod LOC%s · %s test LOC · %s dirs",
-		p.boldCyan("Scanning "+in.Label),
+	pw.banner("ratchet scan · "+in.Label, formatVerdictBadge(in.Violations, in.FailOnWarn))
+
+	stats := fmt.Sprintf("%s files · %s prod LOC%s · %s test LOC · %s dirs",
 		formatInt(rep.FileCount),
 		formatInt(rep.ProdLOC),
 		formatLangBreakdown(rep),
 		formatInt(rep.TestLOC),
 		formatInt(len(rep.AllDirs)),
 	)
-	fmt.Fprintln(w, header)
+	fmt.Fprintln(w, pw.p.dim(truncateRight(stats, pw.width)))
 	if rep.FuncTail.Count > 0 {
-		tail := fmt.Sprintf("func LOC  p50 %s · p95 %s · p99 %s · max %s  (n=%s)",
+		tail := fmt.Sprintf("func LOC  p50 %s · p95 %s · p99 %s · max %s (%s funcs)",
 			formatInt(rep.FuncTail.P50),
 			formatInt(rep.FuncTail.P95),
 			formatInt(rep.FuncTail.P99),
 			formatInt(rep.FuncTail.Max),
 			formatInt(rep.FuncTail.Count),
 		)
-		fmt.Fprintln(w, p.dim(tail))
+		fmt.Fprintln(w, pw.p.dim(tail))
 	}
 	fmt.Fprintln(w)
-	renderViolationTable(w, p, in.Violations, in.FailOnWarn)
-	renderPrettySummary(w, p, in.Violations, in.FailOnWarn, "")
+
+	collapsed := pw.findings(in.Violations)
+	pw.footer(in.Violations, in.FailOnWarn, collapsed, "")
 	return nil
 }
 
 func renderDiffPretty(w io.Writer, in DiffInput, color bool) error {
-	p := palette{color: color}
+	pw := newPrettyWriter(w, color, true, true)
+	pw.banner(fmt.Sprintf("ratchet diff · %s → %s", in.BaseRef, in.HeadRef), formatVerdictBadge(in.Violations, in.FailOnWarn))
+
 	locDelta := in.HeadReport.ProdLOC - in.BaseReport.ProdLOC
 	dirDelta := len(in.HeadReport.AllDirs) - len(in.BaseReport.AllDirs)
-	fmt.Fprintf(w, "%s\n", p.boldCyan(fmt.Sprintf("Diffing %s → %s", in.BaseRef, in.HeadRef)))
-	fmt.Fprintf(w, "prod LOC  %s → %s (%s) · dirs  %s → %s (%s)\n\n",
+	fmt.Fprintf(w, "prod LOC  %s → %s (%s)   dirs  %s → %s (%s)\n\n",
 		formatInt(in.BaseReport.ProdLOC),
 		formatInt(in.HeadReport.ProdLOC),
-		colorSignedDelta(p, locDelta),
+		colorSignedDelta(pw.p, locDelta),
 		formatInt(len(in.BaseReport.AllDirs)),
 		formatInt(len(in.HeadReport.AllDirs)),
-		colorSignedDelta(p, dirDelta),
+		colorSignedDelta(pw.p, dirDelta),
 	)
-	renderViolationTable(w, p, in.Violations, true)
-	deltaLine := fmt.Sprintf("Delta: %s prod LOC · %s dirs",
-		colorSignedDelta(p, locDelta),
-		colorSignedDelta(p, dirDelta),
-	)
-	renderPrettySummary(w, p, in.Violations, in.FailOnWarn, deltaLine)
+
+	pw.findings(in.Violations)
+	delta := fmt.Sprintf("prod LOC %s · dirs %s", colorSignedDelta(pw.p, locDelta), colorSignedDelta(pw.p, dirDelta))
+	pw.footer(in.Violations, in.FailOnWarn, false, delta)
 	return nil
 }
 
 func renderWindowPretty(w io.Writer, scope string, rep analyze.WindowReport, failOnWarn, color bool) error {
-	p := palette{color: color}
+	pw := newPrettyWriter(w, color, true, true)
+	pw.banner("ratchet window · "+scope, formatVerdictBadge(rep.Violations, failOnWarn))
+
 	locDelta := rep.ProdLOCHead - rep.ProdLOCBase
-	fmt.Fprintf(w, "%s\n", p.boldCyan("Window  "+scope))
-	fmt.Fprintf(w, "prod LOC  %s → %s (%s) · %s / %s (%s) · dirs  %s / %s\n",
-		formatInt(rep.ProdLOCBase),
-		formatInt(rep.ProdLOCHead),
-		colorSignedDelta(p, locDelta),
-		colorAdded(p, rep.Added),
-		colorDeleted(p, rep.Deleted),
-		colorDelPct(p, rep.DelPct),
-		colorAdded(p, len(rep.NewDirs)),
-		colorDeleted(p, len(rep.DeletedDirs)),
-	)
+	if pw.width < 78 {
+		fmt.Fprintf(w, "prod LOC  %s → %s (%s)   dirs  %s / %s\n",
+			formatInt(rep.ProdLOCBase), formatInt(rep.ProdLOCHead), colorSignedDelta(pw.p, locDelta),
+			colorAdded(pw.p, len(rep.NewDirs)), colorDeleted(pw.p, len(rep.DeletedDirs)))
+		fmt.Fprintf(w, "churn     %s / %s (%s deletion)\n",
+			colorAdded(pw.p, rep.Added), colorDeleted(pw.p, rep.Deleted), colorDelPct(pw.p, rep.DelPct))
+	} else {
+		fmt.Fprintf(w, "prod LOC  %s → %s (%s)   churn  %s / %s (%s)   dirs  %s / %s\n",
+			formatInt(rep.ProdLOCBase),
+			formatInt(rep.ProdLOCHead),
+			colorSignedDelta(pw.p, locDelta),
+			colorAdded(pw.p, rep.Added),
+			colorDeleted(pw.p, rep.Deleted),
+			colorDelPct(pw.p, rep.DelPct),
+			colorAdded(pw.p, len(rep.NewDirs)),
+			colorDeleted(pw.p, len(rep.DeletedDirs)),
+		)
+	}
 	if rep.PRNote != "" {
-		fmt.Fprintln(w, p.dim("note: "+rep.PRNote))
+		for _, line := range wrapText("note: "+rep.PRNote, pw.width) {
+			fmt.Fprintln(w, pw.p.dim(line))
+		}
 	}
 	fmt.Fprintln(w)
-	renderViolationTable(w, p, rep.Violations, true)
-	deltaLine := fmt.Sprintf("Delta: %s prod LOC · %s / %s (%s deletion)",
-		colorSignedDelta(p, locDelta),
-		colorAdded(p, rep.Added),
-		colorDeleted(p, rep.Deleted),
-		colorDelPct(p, rep.DelPct),
-	)
-	renderPrettySummary(w, p, rep.Violations, failOnWarn, deltaLine)
+
+	pw.findings(rep.Violations)
+	delta := fmt.Sprintf("churn %s / %s (%s del)", colorAdded(pw.p, rep.Added), colorDeleted(pw.p, rep.Deleted), colorDelPct(pw.p, rep.DelPct))
+	pw.footer(rep.Violations, failOnWarn, false, delta)
 	return nil
 }
 
-func renderViolationTable(w io.Writer, p palette, viols []model.Violation, showWarnFixes bool) {
-	if len(viols) == 0 {
-		fmt.Fprintln(w, "  "+p.green("✓ no violations"))
-		fmt.Fprintln(w)
-		return
-	}
-	rows := buildViolationRows(viols)
-	targetWidth, ruleWidth, detailWidth := measureViolationColumns(rows)
-	header := fmt.Sprintf("%s  %s  %s  %s",
-		padRight("Status", statusWidth),
-		padRight("Target", targetWidth),
-		padRight("Rule", ruleWidth),
-		"Detail",
-	)
-	sepWidth := statusWidth + targetWidth + ruleWidth + detailWidth + 6
-	fmt.Fprintln(w, p.bold(header))
-	fmt.Fprintln(w, p.dim(strings.Repeat("─", sepWidth)))
-
-	indent := strings.Repeat(" ", statusWidth+2)
-	for _, row := range rows {
-		statusPlain := padRight("! warn", statusWidth)
-		statusText := p.yellow(statusPlain)
-		if row.isError {
-			statusPlain = padRight("✗ fail", statusWidth)
-			statusText = p.boldRed(statusPlain)
-		}
-		targetText := padRight(trimPrefixPath(row.target, targetWidth), targetWidth)
-		ruleText := p.cyan(padRight(trimPrefixPath(row.rule, ruleWidth), ruleWidth))
-		fmt.Fprintf(w, "%s  %s  %s  %s\n", statusText, targetText, ruleText, row.detail)
-		if row.fix != "" && (row.isError || showWarnFixes) {
-			fmt.Fprintf(w, "%s%s\n", indent, p.dim("└─ fix: "+row.fix))
-		}
-	}
-	fmt.Fprintln(w)
+func (pw prettyWriter) banner(title, badgePlain string) {
+	writeBanner(pw.w, pw.p, title, badgePlain, pw.width)
 }
 
-func buildViolationRows(viols []model.Violation) []violationRow {
-	errViols, warnViols := splitBySeverity(viols)
-	ordered := make([]model.Violation, 0, len(viols))
-	ordered = append(ordered, errViols...)
-	ordered = append(ordered, warnViols...)
-	rows := make([]violationRow, 0, len(ordered))
-	for _, v := range ordered {
-		target, detail := splitTargetAndDetail(v)
-		rows = append(rows, violationRow{
-			target:  target,
-			rule:    v.Rule,
-			detail:  detail,
-			fix:     v.Fix,
-			isError: !v.IsWarning(),
-		})
+func writeBanner(w io.Writer, p palette, title, badgePlain string, width int) {
+	titleLen := utf8.RuneCountInString(title)
+	badgeLen := utf8.RuneCountInString(badgePlain)
+	gap := width - titleLen - badgeLen
+	if gap < 2 {
+		fmt.Fprintf(w, "%s  %s\n", p.boldCyan(title), styleBadge(p, badgePlain))
+	} else {
+		fmt.Fprintf(w, "%s%s%s\n", p.boldCyan(title), strings.Repeat(" ", gap), styleBadge(p, badgePlain))
 	}
-	return rows
+	fmt.Fprintln(w, p.dim(strings.Repeat("─", width)))
 }
 
-func splitTargetAndDetail(v model.Violation) (target, detail string) {
-	detail = v.Message
-	if v.File == "" {
-		if strings.TrimSpace(v.Target) != "" {
-			return v.Target, strings.TrimPrefix(detail, v.Target+": ")
-		}
-		return "—", detail
-	}
-	if v.Line > 0 {
-		target = fmt.Sprintf("%s:%d", v.File, v.Line)
-		detail = strings.TrimPrefix(detail, target+": ")
-		detail = strings.TrimPrefix(detail, v.File+": ")
-		return target, detail
-	}
-	detail = strings.TrimPrefix(detail, v.File+": ")
-	return v.File, detail
-}
-
-func measureViolationColumns(rows []violationRow) (targetWidth, ruleWidth, detailWidth int) {
-	targetWidth = utf8.RuneCountInString("Target")
-	ruleWidth = utf8.RuneCountInString("Rule")
-	detailWidth = utf8.RuneCountInString("Detail")
-	for _, row := range rows {
-		tw := utf8.RuneCountInString(row.target)
-		if tw > targetWidth {
-			targetWidth = tw
-		}
-		rw := utf8.RuneCountInString(row.rule)
-		if rw > ruleWidth {
-			ruleWidth = rw
-		}
-		dw := utf8.RuneCountInString(row.detail)
-		if dw > detailWidth {
-			detailWidth = dw
-		}
-	}
-	if targetWidth > maxTargetWidth {
-		targetWidth = maxTargetWidth
-	}
-	if ruleWidth > maxRuleWidth {
-		ruleWidth = maxRuleWidth
-	}
-	if detailWidth > 60 {
-		detailWidth = 60
-	}
-	return targetWidth, ruleWidth, detailWidth
-}
-
-func renderPrettySummary(w io.Writer, p palette, viols []model.Violation, failOnWarn bool, deltaLine string) {
+func formatVerdictBadge(viols []model.Violation, failOnWarn bool) string {
 	errors, warnings := model.CountBySeverity(viols)
-	failed := model.ShouldFail(viols, failOnWarn)
-	fmt.Fprintln(w, p.bold("Summary:"))
-	status := p.boldGreen("PASS")
-	if failed {
-		status = p.boldRed("FAIL")
+	prefix := "PASS"
+	if model.ShouldFail(viols, failOnWarn) {
+		prefix = "FAIL"
 	}
-	counts := formatSummaryCounts(errors, warnings, failOnWarn)
-	fmt.Fprintf(w, "  Status: %s (%s)\n", status, counts)
-	if len(viols) > 0 {
-		ruleMap := make(map[string]int)
-		for _, v := range viols {
-			ruleMap[v.Rule]++
+	if errors == 0 && warnings == 0 {
+		return prefix + " · clean"
+	}
+	return fmt.Sprintf("%s · %d err · %d warn", prefix, errors, warnings)
+}
+
+func styleBadge(p palette, badge string) string {
+	if strings.HasPrefix(badge, "FAIL") || strings.HasPrefix(badge, "ALERT") {
+		return p.boldRed(badge)
+	}
+	return p.boldGreen(badge)
+}
+
+func (pw prettyWriter) findings(viols []model.Violation) bool {
+	if len(viols) == 0 {
+		fmt.Fprintln(pw.w, pw.p.green("✓ No violations found."))
+		fmt.Fprintln(pw.w)
+		return false
+	}
+	errViols, warnViols := splitBySeverity(viols)
+	collapsed := false
+	if len(errViols) > 0 && pw.errorGroups(errViols) {
+		collapsed = true
+	}
+	if len(warnViols) > 0 && pw.warningCategories(warnViols) {
+		collapsed = true
+	}
+	return collapsed
+}
+
+func (pw prettyWriter) errorGroups(errs []model.Violation) bool {
+	fmt.Fprintf(pw.w, "%s %s\n", pw.p.boldRed("Errors"), pw.p.dim(fmt.Sprintf("(%d)", len(errs))))
+	rules := groupByRule(errs)
+	collapsed := false
+	for i, rg := range rules {
+		isLast := i == len(rules)-1
+		if pw.errorRuleTree(rg, isLast) {
+			collapsed = true
 		}
-		fmt.Fprintf(w, "  Rules:  %s\n", formatRuleSummary(ruleMap))
 	}
-	if deltaLine != "" {
-		fmt.Fprintf(w, "  %s\n", deltaLine)
+	fmt.Fprintln(pw.w)
+	return collapsed
+}
+
+func (pw prettyWriter) errorRuleTree(rg ruleGroup, isLast bool) bool {
+	branch, rail := treeConnectors(isLast)
+	fmt.Fprintf(pw.w, "%s %s %s\n", pw.p.dim(branch), pw.p.boldRed("✗ "+rg.rule), pw.p.dim(fmt.Sprintf("(%d)", len(rg.items))))
+	shown := rg.items
+	collapsed := false
+	if !pw.showAll && len(shown) > defaultRulePreviewLimit {
+		shown = shown[:maxRulePreviewShown]
+		collapsed = true
+	}
+	avail := pw.width - utf8.RuneCountInString(rail) - 2
+	for _, v := range shown {
+		pw.writeStandardItem(v, rail, avail, true)
+	}
+	if collapsed {
+		fmt.Fprintf(pw.w, "%s  %s\n", pw.p.dim(rail), pw.p.dim(fmt.Sprintf("… +%d more", len(rg.items)-maxRulePreviewShown)))
+	}
+	return collapsed
+}
+
+func (pw prettyWriter) footer(viols []model.Violation, failOnWarn, collapsed bool, extra string) {
+	fmt.Fprintln(pw.w, pw.p.dim(strings.Repeat("─", pw.width)))
+	errors, warnings := model.CountBySeverity(viols)
+	status := pw.p.boldGreen("PASS")
+	if model.ShouldFail(viols, failOnWarn) {
+		status = pw.p.boldRed("FAIL")
+	}
+	line := fmt.Sprintf("%s  %s", status, formatSummaryCounts(errors, warnings, failOnWarn))
+	if extra != "" {
+		line += "  ·  " + extra
+	}
+	fmt.Fprintln(pw.w, line)
+	if collapsed {
+		fmt.Fprintln(pw.w, pw.p.dim("Tip: --all (expand all) · ratchet ui (browser)"))
+	} else if warnings > 0 || errors > 0 {
+		fmt.Fprintln(pw.w, pw.p.dim("Tip: ratchet ui (browser) · --format agent (fixes)"))
 	}
 }
 
@@ -247,27 +233,6 @@ func formatSummaryCounts(errors, warnings int, failOnWarn bool) string {
 	default:
 		return fmt.Sprintf("%d error(s), %d warning(s)", errors, warnings)
 	}
-}
-
-func formatRuleSummary(counts map[string]int) string {
-	if len(counts) == 0 {
-		return "—"
-	}
-	items := make([]ruleCount, 0, len(counts))
-	for rule, count := range counts {
-		items = append(items, ruleCount{rule: rule, count: count})
-	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].count != items[j].count {
-			return items[i].count > items[j].count
-		}
-		return items[i].rule < items[j].rule
-	})
-	parts := make([]string, 0, len(items))
-	for _, item := range items {
-		parts = append(parts, fmt.Sprintf("%s ×%d", item.rule, item.count))
-	}
-	return strings.Join(parts, " · ")
 }
 
 func formatLangBreakdown(rep model.Report) string {
@@ -320,4 +285,115 @@ func colorDelPct(p palette, pct int) string {
 		return p.yellow(text)
 	}
 	return p.red(text)
+}
+
+func extractRuleCapHint(rule, msg string) string {
+	if rule == "test-name" {
+		return ""
+	}
+	if idx := strings.LastIndex(msg, "(max "); idx >= 0 {
+		if end := strings.IndexByte(msg[idx:], ')'); end > 0 {
+			return msg[idx+1 : idx+end]
+		}
+	}
+	if rule == "file-import-weight" {
+		return "distinct symbols"
+	}
+	return ""
+}
+
+func extractSymbolName(v model.Violation) string {
+	switch v.Rule {
+	case "func-complexity", "func-params":
+		if idx := strings.LastIndex(v.Target, ":"); idx >= 0 && idx+1 < len(v.Target) {
+			return v.Target[idx+1:]
+		}
+		if fields := strings.Fields(trimLocationPrefix(v)); len(fields) > 0 {
+			return fields[0]
+		}
+	}
+	return ""
+}
+
+func formatLocation(v model.Violation) string {
+	if v.File != "" {
+		if v.Line > 0 {
+			return fmt.Sprintf("%s:%d", v.File, v.Line)
+		}
+		return v.File
+	}
+	if strings.TrimSpace(v.Target) != "" {
+		return v.Target
+	}
+	return "repo"
+}
+
+func trimLocationPrefix(v model.Violation) string {
+	msg := strings.TrimSpace(v.Message)
+	msg = strings.TrimPrefix(msg, formatLocation(v)+": ")
+	if v.File != "" {
+		msg = strings.TrimPrefix(msg, v.File+": ")
+		msg = strings.TrimPrefix(msg, v.File+" ")
+	}
+	if v.Target != "" {
+		msg = strings.TrimPrefix(msg, v.Target+": ")
+		msg = strings.TrimPrefix(msg, v.Target+" ")
+	}
+	return strings.TrimSpace(msg)
+}
+
+func compactSingleDetail(v model.Violation) string {
+	msg := trimLocationPrefix(v)
+	switch v.Rule {
+	case "test-name":
+		if rest, ok := strings.CutPrefix(msg, "test name "); ok {
+			if name, _, found := strings.Cut(rest, " is too verbose"); found {
+				return name
+			}
+		}
+	case "ast-clone":
+		msg = strings.TrimPrefix(msg, "structural AST clone ")
+		msg = strings.Replace(msg, " matches ", " ≈ ", 1)
+		if v.File != "" {
+			msg = strings.Replace(msg, "≈ "+v.File+":", "≈ :", 1)
+		}
+	}
+	return msg
+}
+
+func compactLineList(items []model.Violation) string {
+	var lines []string
+	for _, v := range items {
+		if v.Line > 0 {
+			lines = append(lines, strconv.Itoa(v.Line))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if len(lines) > 5 {
+		return fmt.Sprintf("lines %s, +%d", strings.Join(lines[:4], ", "), len(lines)-4)
+	}
+	return "lines " + strings.Join(lines, ", ")
+}
+
+func metricUnitSuffix(rule string) string {
+	if rule == "func-params" {
+		return "p"
+	}
+	return ""
+}
+
+func formatMetricValue(v model.Violation, suffix string) string {
+	if v.Head <= 0 {
+		return "—"
+	}
+	return formatInt(v.Head) + suffix
+}
+
+func colorMetricValue(p palette, rule string, val int, padded string) string {
+	if rule == "func-complexity" && val >= 40 {
+		return p.boldRed(padded)
+	}
+	return p.boldYellow(padded)
 }

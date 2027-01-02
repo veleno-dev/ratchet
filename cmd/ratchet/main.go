@@ -107,6 +107,7 @@ func cmdScan(args []string) int {
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, agent, or github")
 	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
+	showAll := fs.Bool("all", false, "expand all grouped warnings in pretty terminal output")
 	fs.Parse(args)
 	scanRes, err := run.EvalScan(run.ScanOpts{
 		Dir:    targetDir(fs),
@@ -123,6 +124,7 @@ func cmdScan(args []string) int {
 		Violations: scanRes.Violations,
 		Config:     scanRes.Config,
 		FailOnWarn: *failOnWarn,
+		ShowAll:    *showAll,
 	}); err != nil {
 		return die(err)
 	}
