@@ -50,17 +50,18 @@ ratchet scan .
 ratchet window --commits 15 --format github
 ratchet window --since 14d --format github
 
-# Git history velocity, moving average, acceleration & deletion ratio
-ratchet replay --step 10 --limit 100 --ma 3 --format json .
+# Tree-order git history waterfall (36 base36 channels 0..z, zoom with --channels)
+ratchet waterfall --step 1 .
+ratchet waterfall --step 1 --channels a-f .
 
 # Standalone offline HTML trend dashboard (single repo)
-ratchet replay --step 10 --limit 0 --check window --format html . > report.html
+ratchet waterfall --step 10 --limit 0 --check window --format html . > report.html
 
-# Compare multiple replay JSON files in one offline HTML dashboard
+# Compare multiple waterfall JSON files in one offline HTML dashboard
 ratchet chart --out compare.html repo1.json repo2.json
 
-# Replay sliding-window checks over full history (--limit 0 = full history)
-ratchet replay --check window --since 14d --step 10 --limit 0 .
+# Sliding-window checks over full history (--limit 0 = full history)
+ratchet waterfall --check window --since 14d --step 10 --limit 0 .
 
 # Print, write, or verify a compact contract digest block (e.g. in AGENTS.md)
 ratchet digest

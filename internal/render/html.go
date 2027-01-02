@@ -34,7 +34,7 @@ func RenderChartHTML(w io.Writer, results []ReplayResult) error {
 	// Prevent accidental closing of the inline script tag.
 	safeJSON := strings.ReplaceAll(string(payload), "</", `<\/`)
 
-	title := fmt.Sprintf("ratchet replay: %s", copied[0].Repo)
+	title := fmt.Sprintf("ratchet waterfall: %s", copied[0].Repo)
 	if len(copied) > 1 {
 		title = fmt.Sprintf("ratchet chart: %d repos", len(copied))
 	}

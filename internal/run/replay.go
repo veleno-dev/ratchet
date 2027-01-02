@@ -44,7 +44,7 @@ type replayState struct {
 
 func EvalReplay(opts ReplayOpts) (render.ReplayResult, error) {
 	if opts.Check != "" && opts.Check != "window" {
-		return render.ReplayResult{}, fmt.Errorf("replay: unknown --check %q (expected window)", opts.Check)
+		return render.ReplayResult{}, fmt.Errorf("waterfall: unknown --check %q (expected window)", opts.Check)
 	}
 	if opts.Step < 1 {
 		opts.Step = 1
@@ -96,14 +96,14 @@ func parseChannelRange(raw string) ([2]int, error) {
 	if !ok {
 		n, valid := parseChannelIndex(raw)
 		if !valid {
-			return [2]int{}, fmt.Errorf("replay: invalid --channels %q (expected 0..z or a-f)", raw)
+			return [2]int{}, fmt.Errorf("waterfall: invalid --channels %q (expected 0..z or a-f)", raw)
 		}
 		return [2]int{n, n}, nil
 	}
 	a, okA := parseChannelIndex(left)
 	b, okB := parseChannelIndex(right)
 	if !okA || !okB || a > b {
-		return [2]int{}, fmt.Errorf("replay: invalid --channels %q (expected a-b within 0..z)", raw)
+		return [2]int{}, fmt.Errorf("waterfall: invalid --channels %q (expected a-b within 0..z)", raw)
 	}
 	return [2]int{a, b}, nil
 }

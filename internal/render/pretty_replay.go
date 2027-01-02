@@ -27,7 +27,7 @@ func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
 	if label == "" {
 		label = "."
 	}
-	writeBanner(w, p, "ratchet replay · "+label, replayBadge(res), width)
+	writeBanner(w, p, "ratchet waterfall · "+label, replayBadge(res), width)
 	fmt.Fprintln(w)
 	if res.Check == "window" {
 		renderReplayWindowTable(w, p, res.Points, width)
@@ -57,7 +57,7 @@ func replayBadge(res ReplayResult) string {
 
 func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width int) {
 	if len(res.Points) == 0 {
-		fmt.Fprintln(w, p.dim("no commits in replay"))
+		fmt.Fprintln(w, p.dim("no commits in waterfall"))
 		return
 	}
 	grid := buildChannelGrid(res)
@@ -149,7 +149,7 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 			formatInt(grid.maxMag), chUnit, chUnit, formatInt(chLOC))))
 	}
 	if !grid.zoomed {
-		fmt.Fprintln(w, p.dim("zoom: ratchet replay --step 1 --channels a-f"))
+		fmt.Fprintln(w, p.dim("zoom: ratchet waterfall --step 1 --channels a-f"))
 	}
 }
 
