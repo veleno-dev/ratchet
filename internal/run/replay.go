@@ -257,10 +257,11 @@ func (s *replayState) evalPoint(index int, commit source.CommitInfo, prevSHA str
 		return render.ReplayPoint{}, err
 	}
 	pt := render.ReplayPoint{
-		Index: index + 1,
-		Date:  commit.Date,
-		Unix:  commit.Unix,
-		SHA:   shortSHA(commit.SHA),
+		Index:   index + 1,
+		Date:    commit.Date,
+		Unix:    commit.Unix,
+		SHA:     shortSHA(commit.SHA),
+		Subject: commit.Subject,
 	}
 	applySnapshotToPoint(&pt, snap)
 	if prevSHA != "" {

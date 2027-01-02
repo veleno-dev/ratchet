@@ -17,6 +17,7 @@ type ReplayPoint struct {
 	Date         string            `json:"date"`
 	Unix         int64             `json:"unix,omitempty"`
 	SHA          string            `json:"sha"`
+	Subject      string            `json:"subject,omitempty"`
 	ProdLOC      int               `json:"prod_loc"`
 	Dirs         int               `json:"dirs"`
 	Added        int               `json:"added"`

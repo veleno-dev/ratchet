@@ -158,17 +158,15 @@ func (s *server) handleWaterfall(w http.ResponseWriter, r *http.Request) {
 	}
 	step := parseIntQuery(r, "step", 0)
 	limit := parseIntQuery(r, "limit", 100)
-	channels := strings.TrimSpace(r.URL.Query().Get("channels"))
 	if step == 0 {
 		step = autoReplayStep(dir, limit)
 	}
 	res, err := run.EvalReplay(run.ReplayOpts{
-		Dir:      dir,
-		Ref:      "HEAD",
-		Step:     step,
-		Limit:    limit,
-		Channels: channels,
-		Config:   cfgPath,
+		Dir:    dir,
+		Ref:    "HEAD",
+		Step:   step,
+		Limit:  limit,
+		Config: cfgPath,
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
@@ -183,14 +181,14 @@ func autoReplayStep(dir string, limit int) int {
 		return 1
 	}
 	total, err := strconv.Atoi(out)
-	if err != nil || total <= 25 {
+	if err != nil || total <= 60 {
 		return 1
 	}
 	span := total
 	if limit > 0 && limit < span {
 		span = limit
 	}
-	return max(1, span/25)
+	return max(1, span/60)
 }
 
 func (s *server) handleRules(w http.ResponseWriter, r *http.Request) {

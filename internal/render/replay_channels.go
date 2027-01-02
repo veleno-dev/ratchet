@@ -310,3 +310,41 @@ func (g *channelGrid) buildZoomedFileList(order []string, headLOC map[string]int
 	}
 	return out
 }
+
+type cliHeatCell struct {
+	ch   string
+	kind string
+	tier int
+}
+
+func classifyHeatCell(pair [2]int, scaleCap int) cliHeatCell {
+	mag := cellMagnitude(pair)
+	if mag == 0 || scaleCap <= 0 {
+		return cliHeatCell{}
+	}
+	net := pair[0] - pair[1]
+	if mag > scaleCap {
+		switch {
+		case net > 0:
+			return cliHeatCell{ch: "+", kind: "over-grow", tier: 3}
+		case net < 0:
+			return cliHeatCell{ch: "-", kind: "over-shrink", tier: 3}
+		default:
+			return cliHeatCell{ch: "=", kind: "rewrite", tier: 3}
+		}
+	}
+	idx := 0
+	if scaleCap > 1 {
+		ratio := (math.Sqrt(float64(mag)) - 1) / (math.Sqrt(float64(scaleCap)) - 1)
+		idx = max(0, min(len(wowGrowDigits)-1, int(math.Round(ratio*float64(len(wowGrowDigits)-1)))))
+	}
+	tier := (idx * 4) / len(wowGrowDigits)
+	switch {
+	case net > 0:
+		return cliHeatCell{ch: wowGrowDigits[idx : idx+1], kind: "grow", tier: tier}
+	case net < 0:
+		return cliHeatCell{ch: wowShrinkDigits[idx : idx+1], kind: "shrink", tier: tier}
+	default:
+		return cliHeatCell{ch: "=", kind: "rewrite", tier: tier}
+	}
+}

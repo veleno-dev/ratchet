@@ -231,21 +231,21 @@ func cellMagnitude(pair [2]int) int {
 }
 
 func renderHeatCell(p palette, pair [2]int, scaleCap int) string {
-	cell := buildWaterfallCell(pair, false, scaleCap)
-	switch cell.Kind {
+	cell := classifyHeatCell(pair, scaleCap)
+	switch cell.kind {
 	case "grow":
-		return p.wrap(heatGrowCode(cell.Tier), cell.Ch)
+		return p.wrap(heatGrowCode(cell.tier), cell.ch)
 	case "shrink":
-		return p.wrap(heatShrinkCode(cell.Tier), cell.Ch)
+		return p.wrap(heatShrinkCode(cell.tier), cell.ch)
 	case "over-grow":
-		return p.wrap("1;38;5;196", cell.Ch)
+		return p.wrap("1;38;5;196", cell.ch)
 	case "over-shrink":
-		return p.wrap("1;38;5;46", cell.Ch)
+		return p.wrap("1;38;5;46", cell.ch)
 	case "rewrite":
-		if cell.Tier >= 2 {
-			return p.wrap("1;38;5;51", cell.Ch)
+		if cell.tier >= 2 {
+			return p.wrap("1;38;5;51", cell.ch)
 		}
-		return p.wrap("38;5;81", cell.Ch)
+		return p.wrap("38;5;81", cell.ch)
 	default:
 		return " "
 	}

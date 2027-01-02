@@ -1,93 +1,70 @@
 package render
 
-import (
-	"fmt"
-	"math"
-	"path"
-)
+import "sort"
 
-type WaterfallCell struct {
-	Ch   string `json:"ch"`
-	Kind string `json:"kind,omitempty"`
-	Tier int    `json:"tier,omitempty"`
-	Add  int    `json:"add,omitempty"`
-	Del  int    `json:"del,omitempty"`
+type WaterfallFile struct {
+	Path     string `json:"path"`
+	PeakLOC  int    `json:"peak_loc"`
+	EndLOC   int    `json:"end_loc"`
+	TotalAdd int    `json:"total_add"`
+	TotalDel int    `json:"total_del"`
 }
 
 type WaterfallRow struct {
-	Range   string          `json:"range"`
-	Date    string          `json:"date"`
-	SHA     string          `json:"sha"`
-	Files   int             `json:"files"`
-	LOC     int             `json:"loc"`
-	Net     int             `json:"net"`
-	Added   int             `json:"added"`
-	Deleted int             `json:"deleted"`
-	Errors  int             `json:"errors"`
-	Cells   []WaterfallCell `json:"cells"`
-}
-
-type WaterfallChannelInfo struct {
-	Label     string   `json:"label"`
-	TopDir    string   `json:"top_dir,omitempty"`
-	Files     []string `json:"files,omitempty"`
-	FileCount int      `json:"file_count"`
-}
-
-type WaterfallFile struct {
-	Span string `json:"span"`
-	Path string `json:"path"`
-	LOC  int    `json:"loc"`
-	Add  int    `json:"add"`
-	Del  int    `json:"del"`
+	Index   int      `json:"index"`
+	Range   string   `json:"range"`
+	Date    string   `json:"date"`
+	SHA     string   `json:"sha"`
+	Subject string   `json:"subject,omitempty"`
+	Files   int      `json:"files"`
+	LOC     int      `json:"loc"`
+	Net     int      `json:"net"`
+	Added   int      `json:"added"`
+	Deleted int      `json:"deleted"`
+	Errors  int      `json:"errors"`
+	Changes [][4]int `json:"changes,omitempty"`
 }
 
 type WaterfallData struct {
-	Repo        string                 `json:"repo"`
-	Channels    []string               `json:"channels"`
-	ChannelInfo []WaterfallChannelInfo `json:"channel_info"`
-	Zoomed      bool                   `json:"zoomed"`
-	ZoomStart   string                 `json:"zoom_start,omitempty"`
-	ZoomEnd     string                 `json:"zoom_end,omitempty"`
-	ScaleCap    int                    `json:"scale_cap"`
-	MaxMag      int                    `json:"max_mag"`
-	ChanLOC     int                    `json:"chan_loc"`
-	StartFiles  int                    `json:"start_files"`
-	EndFiles    int                    `json:"end_files"`
-	StartLOC    int                    `json:"start_loc"`
-	EndLOC      int                    `json:"end_loc"`
-	NetLOC      int                    `json:"net_loc"`
-	StartErrors int                    `json:"start_errors"`
-	EndErrors   int                    `json:"end_errors"`
-	Rows        []WaterfallRow         `json:"rows"`
-	Files       []WaterfallFile        `json:"files,omitempty"`
+	Repo        string          `json:"repo"`
+	StartFiles  int             `json:"start_files"`
+	EndFiles    int             `json:"end_files"`
+	StartLOC    int             `json:"start_loc"`
+	EndLOC      int             `json:"end_loc"`
+	NetLOC      int             `json:"net_loc"`
+	StartErrors int             `json:"start_errors"`
+	EndErrors   int             `json:"end_errors"`
+	Files       []WaterfallFile `json:"files"`
+	Init        [][2]int        `json:"init,omitempty"`
+	Rows        []WaterfallRow  `json:"rows"`
 }
 
 func BuildWaterfallData(res ReplayResult) WaterfallData {
-	channels := make([]string, wowChannelCount)
-	for c := 0; c < wowChannelCount; c++ {
-		channels[c] = channelLabel(c + 1)
-	}
 	out := WaterfallData{
-		Repo:     res.Repo,
-		Channels: channels,
+		Repo:  res.Repo,
+		Files: []WaterfallFile{},
+		Rows:  []WaterfallRow{},
 	}
 	if len(res.Points) == 0 {
 		return out
 	}
-	grid := buildChannelGrid(res)
-	_, labels, _ := replayRangeLabels(res.Points)
+	order, slots, _ := buildTreeSlots(res.Points)
+	indexByPath := make(map[string]int, len(order))
+	files := make([]WaterfallFile, len(order))
+	lastLOC := res.Points[len(res.Points)-1].FileLOC
+	for i, path := range order {
+		indexByPath[path] = i
+		files[i] = WaterfallFile{
+			Path:    path,
+			PeakLOC: slots[path].loc,
+			EndLOC:  lastLOC[path],
+		}
+	}
+
 	first := res.Points[0]
 	last := res.Points[len(res.Points)-1]
+	_, labels, _ := replayRangeLabels(res.Points)
 
-	out.Zoomed = grid.zoomed
-	if grid.zoomed {
-		out.ZoomStart = channelLabel(grid.zoomRange[0])
-		out.ZoomEnd = channelLabel(grid.zoomRange[1])
-	}
-	out.ScaleCap = grid.scaleCap
-	out.MaxMag = grid.maxMag
-	out.ChanLOC = max(1, int(math.Round(grid.chanWidth)))
 	out.StartFiles = livingFileCount(first)
 	out.EndFiles = livingFileCount(last)
 	out.StartLOC = first.ProdLOC
@@ -95,131 +72,106 @@ func BuildWaterfallData(res ReplayResult) WaterfallData {
 	out.NetLOC = last.ProdLOC - first.ProdLOC
 	out.StartErrors = first.Errors
 	out.EndErrors = last.Errors
-	out.ChannelInfo = buildChannelInfo(grid)
-	out.Rows = buildWaterfallRows(grid, res.Points, labels)
-	if grid.zoomed {
-		out.Files = buildWaterfallFiles(grid.zoomedList)
-	}
+	out.Init = buildInitialLOC(order, first.FileLOC)
+	out.Rows = buildSpectrogramRows(res.Points, labels, indexByPath, files)
+	out.Files = files
 	return out
 }
 
-func buildWaterfallRows(grid channelGrid, points []ReplayPoint, labels []string) []WaterfallRow {
+func buildInitialLOC(order []string, fileLOC map[string]int) [][2]int {
+	var init [][2]int
+	for idx, path := range order {
+		if loc := fileLOC[path]; loc > 0 {
+			init = append(init, [2]int{idx, loc})
+		}
+	}
+	return init
+}
+
+func buildSpectrogramRows(points []ReplayPoint, labels []string, indexByPath map[string]int, files []WaterfallFile) []WaterfallRow {
 	rows := make([]WaterfallRow, len(points))
 	for i, pt := range points {
-		cells := make([]WaterfallCell, wowChannelCount)
-		for c := 0; c < wowChannelCount; c++ {
-			cells[c] = buildWaterfallCell(grid.rows[i][c], grid.occupied[i][c], grid.scaleCap)
+		var changes [][4]int
+		if i == 0 && len(points) == 1 {
+			changes = seedSingleRowChanges(pt.FileLOC, indexByPath)
+		} else if i > 0 {
+			changes = collectRowChanges(pt, points[i-1].FileLOC, indexByPath, files)
 		}
 		rows[i] = WaterfallRow{
+			Index:   pt.Index,
 			Range:   labels[i],
 			Date:    pt.Date,
 			SHA:     pt.SHA,
+			Subject: pt.Subject,
 			Files:   livingFileCount(pt),
 			LOC:     pt.ProdLOC,
 			Net:     pt.NetLOC,
 			Added:   pt.Added,
 			Deleted: pt.Deleted,
 			Errors:  pt.Errors,
-			Cells:   cells,
+			Changes: changes,
 		}
 	}
 	return rows
 }
 
-func buildWaterfallCell(pair [2]int, occupied bool, scaleCap int) WaterfallCell {
-	mag := cellMagnitude(pair)
-	if mag == 0 || scaleCap <= 0 {
-		if occupied {
-			return WaterfallCell{Ch: "·", Kind: "dot"}
-		}
-		return WaterfallCell{}
-	}
-	net := pair[0] - pair[1]
-	if mag > scaleCap {
-		return buildOverflowCell(pair, net)
-	}
-	idx := 0
-	if scaleCap > 1 {
-		ratio := (math.Sqrt(float64(mag)) - 1) / (math.Sqrt(float64(scaleCap)) - 1)
-		idx = max(0, min(len(wowGrowDigits)-1, int(math.Round(ratio*float64(len(wowGrowDigits)-1)))))
-	}
-	tier := (idx * 4) / len(wowGrowDigits)
-	switch {
-	case net > 0:
-		return WaterfallCell{Ch: wowGrowDigits[idx : idx+1], Kind: "grow", Tier: tier, Add: pair[0], Del: pair[1]}
-	case net < 0:
-		return WaterfallCell{Ch: wowShrinkDigits[idx : idx+1], Kind: "shrink", Tier: tier, Add: pair[0], Del: pair[1]}
-	default:
-		return WaterfallCell{Ch: "=", Kind: "rewrite", Tier: tier, Add: pair[0], Del: pair[1]}
-	}
-}
-
-func buildOverflowCell(pair [2]int, net int) WaterfallCell {
-	switch {
-	case net > 0:
-		return WaterfallCell{Ch: "+", Kind: "over-grow", Tier: 3, Add: pair[0], Del: pair[1]}
-	case net < 0:
-		return WaterfallCell{Ch: "-", Kind: "over-shrink", Tier: 3, Add: pair[0], Del: pair[1]}
-	default:
-		return WaterfallCell{Ch: "=", Kind: "rewrite", Tier: 3, Add: pair[0], Del: pair[1]}
-	}
-}
-
-func buildChannelInfo(grid channelGrid) []WaterfallChannelInfo {
-	info := make([]WaterfallChannelInfo, wowChannelCount)
-	dirCounts := make([]map[string]int, wowChannelCount)
-	for c := 0; c < wowChannelCount; c++ {
-		info[c].Label = channelLabel(c + 1)
-		dirCounts[c] = map[string]int{}
-	}
-	for _, f := range grid.order {
-		sp, ok := grid.slots[f]
-		if !ok {
+func seedSingleRowChanges(fileLOC map[string]int, indexByPath map[string]int) [][4]int {
+	var out [][4]int
+	for path, loc := range fileLOC {
+		if loc <= 0 {
 			continue
 		}
-		firstCh, lastCh, ok := grid.channelBounds(sp.start, sp.end)
-		if !ok {
-			continue
-		}
-		dir := path.Dir(f)
-		for c := firstCh; c <= lastCh; c++ {
-			info[c].FileCount++
-			dirCounts[c][dir]++
-			if len(info[c].Files) < 6 {
-				info[c].Files = append(info[c].Files, f)
-			}
+		if idx, ok := indexByPath[path]; ok {
+			out = append(out, [4]int{idx, loc, loc, 0})
 		}
 	}
-	for c := 0; c < wowChannelCount; c++ {
-		info[c].TopDir = dominantDir(dirCounts[c])
-	}
-	return info
+	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	return out
 }
 
-func dominantDir(counts map[string]int) string {
-	bestDir, bestN := "", 0
-	for dir, n := range counts {
-		if n > bestN || (n == bestN && dir < bestDir) {
-			bestDir, bestN = dir, n
-		}
+func collectRowChanges(pt ReplayPoint, prevLOC map[string]int, indexByPath map[string]int, files []WaterfallFile) [][4]int {
+	indices := collectTouchedFileIndices(pt, prevLOC, indexByPath)
+	if len(indices) == 0 {
+		return nil
 	}
-	return bestDir
-}
-
-func buildWaterfallFiles(entries []channelFileEntry) []WaterfallFile {
-	out := make([]WaterfallFile, len(entries))
-	for i, e := range entries {
-		span := fmt.Sprintf("%s..%s", channelLabel(e.startCh), channelLabel(e.endCh))
-		if e.startCh == e.endCh {
-			span = channelLabel(e.startCh)
-		}
-		out[i] = WaterfallFile{
-			Span: span,
-			Path: e.path,
-			LOC:  e.loc,
-			Add:  e.totalAdd,
-			Del:  e.totalDel,
-		}
+	out := make([][4]int, 0, len(indices))
+	for _, idx := range indices {
+		path := files[idx].Path
+		pair := pt.FileDelta[path]
+		curLOC := pt.FileLOC[path]
+		files[idx].TotalAdd += pair[0]
+		files[idx].TotalDel += pair[1]
+		out = append(out, [4]int{idx, curLOC, pair[0], pair[1]})
 	}
 	return out
+}
+
+func collectTouchedFileIndices(pt ReplayPoint, prevLOC map[string]int, indexByPath map[string]int) []int {
+	touched := map[int]struct{}{}
+	mark := func(path string) {
+		if idx, ok := indexByPath[path]; ok {
+			touched[idx] = struct{}{}
+		}
+	}
+	for path, pair := range pt.FileDelta {
+		if pair[0] > 0 || pair[1] > 0 {
+			mark(path)
+		}
+	}
+	for path, loc := range pt.FileLOC {
+		if loc != prevLOC[path] {
+			mark(path)
+		}
+	}
+	for path, loc := range prevLOC {
+		if loc != pt.FileLOC[path] {
+			mark(path)
+		}
+	}
+	indices := make([]int, 0, len(touched))
+	for idx := range touched {
+		indices = append(indices, idx)
+	}
+	sort.Ints(indices)
+	return indices
 }
