@@ -35,7 +35,8 @@ type replayState struct {
 	opts          ReplayOpts
 	cfg           config.Config
 	commits       []source.CommitInfo
-	cache         map[string]model.Report
+	disk          *replayDiskCache
+	reports       map[string]model.Report
 	winCommits    int
 	winSince      time.Duration
 	winSinceLabel string
@@ -68,18 +69,18 @@ func EvalReplay(opts ReplayOpts) (render.ReplayResult, error) {
 	if opts.Check == "window" {
 		res.WindowRuleCounts = map[string]int{}
 	}
-	prevSHA := ""
-	for i, commit := range state.commits {
-		if i != 0 && i != len(state.commits)-1 && i%opts.Step != 0 {
-			continue
-		}
-		pt, err := state.evalPoint(i, commit, prevSHA, &res)
-		if err != nil {
+	selected := selectReplayIndices(len(state.commits), opts.Step)
+	if opts.Check == "window" {
+		if err := state.preloadWindowReports(selected); err != nil {
 			return render.ReplayResult{}, err
 		}
-		prevSHA = commit.SHA
-		res.Points = append(res.Points, pt)
 	}
+	points, err := state.evalSelectedPoints(selected)
+	if err != nil {
+		return render.ReplayResult{}, err
+	}
+	res.Points = points
+	aggregateReplayPoints(&res)
 	finalizeReplayTotals(&res, opts.MA)
 	return res, nil
 }
@@ -135,13 +136,16 @@ func initReplayState(opts ReplayOpts) (*replayState, error) {
 	if err != nil {
 		return nil, err
 	}
-	state := &replayState{opts: opts, cfg: cfg}
+	state := &replayState{
+		opts: opts,
+		cfg:  cfg,
+		disk: openReplayCache(cfg),
+	}
 	if opts.Check == "window" {
 		state.winCommits, state.winSince, state.winSinceLabel, err = resolveWindow(opts.Commits, opts.Since, cfg)
 		if err != nil {
 			return nil, err
 		}
-		state.cache = map[string]model.Report{}
 	}
 	commits, err := source.CommitList(opts.Dir, opts.Ref, opts.Limit)
 	if err != nil {
@@ -152,75 +156,140 @@ func initReplayState(opts ReplayOpts) (*replayState, error) {
 }
 
 func (s *replayState) analyzeSHA(sha string) (model.Report, error) {
-	if s.cache != nil {
-		if rep, ok := s.cache[sha]; ok {
-			return rep, nil
-		}
-	}
 	files, err := source.LoadGitRef(s.opts.Dir, sha, s.cfg.Exclude)
 	if err != nil {
 		return model.Report{}, err
 	}
-	rep := analyze.Analyze(files, s.cfg)
-	if s.cache != nil {
-		s.cache[sha] = rep
-	}
-	return rep, nil
+	return analyze.Analyze(files, s.cfg), nil
 }
 
-func (s *replayState) evalPoint(index int, commit source.CommitInfo, prevSHA string, res *render.ReplayResult) (render.ReplayPoint, error) {
-	rep, err := s.analyzeSHA(commit.SHA)
+func (s *replayState) preloadWindowReports(selected []int) error {
+	seen := make(map[string]bool, len(selected)*2)
+	var shas []string
+	addSHA := func(sha string) {
+		if !seen[sha] {
+			seen[sha] = true
+			shas = append(shas, sha)
+		}
+	}
+	for _, idx := range selected {
+		addSHA(s.commits[idx].SHA)
+		baseIdx, count := source.WindowBaseIndex(s.commits, idx, s.winCommits, s.winSince)
+		if count >= 1 {
+			addSHA(s.commits[baseIdx].SHA)
+		}
+	}
+	results := make([]model.Report, len(shas))
+	if err := runParallel(len(shas), func(i int) error {
+		rep, err := s.analyzeSHA(shas[i])
+		if err != nil {
+			return err
+		}
+		results[i] = rep
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.reports = make(map[string]model.Report, len(shas))
+	for i, sha := range shas {
+		s.reports[sha] = results[i]
+	}
+	return nil
+}
+
+func (s *replayState) evalSelectedPoints(selected []int) ([]render.ReplayPoint, error) {
+	points := make([]render.ReplayPoint, len(selected))
+	err := runParallel(len(selected), func(pos int) error {
+		idx := selected[pos]
+		prevSHA := ""
+		if pos > 0 {
+			prevSHA = s.commits[selected[pos-1]].SHA
+		}
+		pt, err := s.evalPoint(idx, s.commits[idx], prevSHA)
+		if err != nil {
+			return err
+		}
+		points[pos] = pt
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return points, nil
+}
+
+func (s *replayState) loadOrComputeSnapshot(sha string) (commitSnapshot, error) {
+	if s.reports != nil {
+		if rep, ok := s.reports[sha]; ok {
+			snap := snapshotFromReport(rep, s.cfg)
+			s.disk.saveSnapshot(sha, snap)
+			return snap, nil
+		}
+	}
+	if snap, ok := s.disk.loadSnapshot(sha); ok {
+		return snap, nil
+	}
+	rep, err := s.analyzeSHA(sha)
+	if err != nil {
+		return commitSnapshot{}, err
+	}
+	snap := snapshotFromReport(rep, s.cfg)
+	s.disk.saveSnapshot(sha, snap)
+	return snap, nil
+}
+
+func (s *replayState) loadOrComputeDiff(fromSHA, toSHA string) (diffSnapshot, bool) {
+	if diff, ok := s.disk.loadDiff(fromSHA, toSHA); ok {
+		return diff, true
+	}
+	added, deleted, byFile, err := source.DiffFileNumstat(s.opts.Dir, fromSHA, toSHA, s.cfg.Exclude)
+	if err != nil {
+		return diffSnapshot{}, false
+	}
+	diff := diffSnapshot{Added: added, Deleted: deleted, ByFile: byFile}
+	s.disk.saveDiff(fromSHA, toSHA, diff)
+	return diff, true
+}
+
+func (s *replayState) evalPoint(index int, commit source.CommitInfo, prevSHA string) (render.ReplayPoint, error) {
+	snap, err := s.loadOrComputeSnapshot(commit.SHA)
 	if err != nil {
 		return render.ReplayPoint{}, err
 	}
-	_, maxCmd := rep.MaxCmdBin()
-	viols := analyze.ScanViolations(rep, s.cfg)
-	fileLOC := make(map[string]int, len(rep.FileLOC))
-	for f, loc := range rep.FileLOC {
-		fileLOC[f] = loc
-	}
 	pt := render.ReplayPoint{
-		Index: index + 1, Date: commit.Date, Unix: commit.Unix, SHA: shortSHA(commit.SHA),
-		ProdLOC: rep.ProdLOC, Dirs: len(rep.AllDirs), MaxCmdLOC: maxCmd,
-		BigFiles: len(rep.BigFiles), GodTypes: len(rep.GodTypes),
-		TestOnly: len(rep.TestOnlyTypes), Parallels: len(rep.Parallels), Unwired: len(rep.UnwiredPkgs),
-		Errors: len(viols), FileLOC: fileLOC,
+		Index: index + 1,
+		Date:  commit.Date,
+		Unix:  commit.Unix,
+		SHA:   shortSHA(commit.SHA),
 	}
-	for _, fr := range s.cfg.Freeze {
-		pt.FrozenLOC += rep.PrefixLOC(fr.Path)
-	}
+	applySnapshotToPoint(&pt, snap)
 	if prevSHA != "" {
-		if added, deleted, byFile, err := source.DiffFileNumstat(s.opts.Dir, prevSHA, commit.SHA, s.cfg.Exclude); err == nil {
-			pt.Added, pt.Deleted = added, deleted
-			if len(byFile) > 0 {
-				pt.FileDelta = byFile
+		if diff, ok := s.loadOrComputeDiff(prevSHA, commit.SHA); ok {
+			pt.Added, pt.Deleted = diff.Added, diff.Deleted
+			if len(diff.ByFile) > 0 {
+				pt.FileDelta = diff.ByFile
 			}
-			if added > 0 {
-				pt.DelPct = (deleted * 100) / added
+			if diff.Added > 0 {
+				pt.DelPct = (diff.Deleted * 100) / diff.Added
 			}
-			res.TotalAdded += added
-			res.TotalDeleted += deleted
 		}
 	}
 	if s.opts.Check == "window" {
-		if err := s.evalWindowCheck(index, commit.SHA, rep, &pt, res); err != nil {
+		if err := s.evalWindowCheck(index, commit.SHA, s.reports[commit.SHA], &pt); err != nil {
 			return render.ReplayPoint{}, err
 		}
 	}
 	return pt, nil
 }
 
-func (s *replayState) evalWindowCheck(index int, headSHA string, rep model.Report, pt *render.ReplayPoint, res *render.ReplayResult) error {
+func (s *replayState) evalWindowCheck(index int, headSHA string, rep model.Report, pt *render.ReplayPoint) error {
 	baseIdx, count := source.WindowBaseIndex(s.commits, index, s.winCommits, s.winSince)
 	if count < 1 {
 		pt.Status = "SKIP"
 		return nil
 	}
 	baseSHA := s.commits[baseIdx].SHA
-	baseRep, err := s.analyzeSHA(baseSHA)
-	if err != nil {
-		return err
-	}
+	baseRep := s.reports[baseSHA]
 	gitStats, err := source.WindowNumstat(s.opts.Dir, baseSHA, headSHA, s.cfg.Exclude)
 	if err != nil {
 		return err
@@ -241,30 +310,37 @@ func (s *replayState) evalWindowCheck(index int, headSHA string, rep model.Repor
 		pt.Status = "PASS"
 		return nil
 	}
-	recordReplayAlert(pt, res, wrep.Violations)
+	pt.Status = "ALERT"
+	pt.AlertRules = map[string]int{}
+	for _, v := range wrep.Violations {
+		pt.AlertRules[v.Rule]++
+	}
 	return nil
 }
 
-func recordReplayAlert(pt *render.ReplayPoint, res *render.ReplayResult, viols []model.Violation) {
-	pt.Status = "ALERT"
-	pt.AlertRules = map[string]int{}
-	for _, v := range viols {
-		pt.AlertRules[v.Rule]++
-		res.WindowRuleCounts[v.Rule]++
-	}
-	res.AlertCheckpoints++
-	if res.FirstAlert != nil {
-		return
-	}
-	rulesCopy := make(map[string]int, len(pt.AlertRules))
-	for k, v := range pt.AlertRules {
-		rulesCopy[k] = v
-	}
-	res.FirstAlert = &render.ReplayFirstAlert{
-		Index: pt.Index,
-		Date:  pt.Date,
-		SHA:   pt.SHA,
-		Rules: rulesCopy,
+func aggregateReplayPoints(res *render.ReplayResult) {
+	for _, pt := range res.Points {
+		res.TotalAdded += pt.Added
+		res.TotalDeleted += pt.Deleted
+		if pt.Status != "ALERT" {
+			continue
+		}
+		for rule, count := range pt.AlertRules {
+			res.WindowRuleCounts[rule] += count
+		}
+		res.AlertCheckpoints++
+		if res.FirstAlert == nil {
+			rulesCopy := make(map[string]int, len(pt.AlertRules))
+			for k, v := range pt.AlertRules {
+				rulesCopy[k] = v
+			}
+			res.FirstAlert = &render.ReplayFirstAlert{
+				Index: pt.Index,
+				Date:  pt.Date,
+				SHA:   pt.SHA,
+				Rules: rulesCopy,
+			}
+		}
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"path"
 	"strings"
@@ -179,17 +178,11 @@ func ExtractGo(files []model.SourceFile) GoResult {
 		res.FileCount++
 		isTest := source.IsTestFile(sf.Path)
 		lines := source.CountLines(sf.Data)
-		fset := token.NewFileSet()
-		af, err := parser.ParseFile(fset, sf.Path, sf.Data, 0)
+		fset, af, imps, err := parseGoFileCached(sf.Path, sf.Data)
 		if err != nil {
 			continue
 		}
 		pkgPath, relDir := resolvePkg(sf.Path)
-		var imps []string
-		for _, imp := range af.Imports {
-			v := strings.Trim(imp.Path.Value, `"`)
-			imps = append(imps, v)
-		}
 		parsed = append(parsed, goParsedFile{
 			relPath: sf.Path,
 			relDir:  relDir,

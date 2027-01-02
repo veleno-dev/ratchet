@@ -404,3 +404,68 @@ func TestParseChannelRange_Base36(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayCache_HitAndConfigInvalidation(t *testing.T) {
+	cacheHome := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	t.Setenv("RATCHET_NO_CACHE", "")
+
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "-C", repo, "init", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	base := int64(1700000000)
+	commitFiles(t, repo, map[string]string{
+		"ratchet.yaml":    "version: 1\ncaps:\n  file_loc: 20\n",
+		"go.mod":          "module example.com/app\n",
+		"internal/a/a.go": "package a\nfunc F() int { return 1 }\n",
+	}, base)
+	commitFiles(t, repo, map[string]string{
+		"internal/a/a.go": "package a\nfunc F() int { return 2 }\nfunc G() int { return 3 }\n",
+	}, base+3600)
+
+	cold, err := EvalReplay(ReplayOpts{Dir: repo, Ref: "HEAD", Step: 1})
+	if err != nil {
+		t.Fatalf("cold EvalReplay: %v", err)
+	}
+	warm, err := EvalReplay(ReplayOpts{Dir: repo, Ref: "HEAD", Step: 1})
+	if err != nil {
+		t.Fatalf("warm EvalReplay: %v", err)
+	}
+	coldJSON, _ := json.Marshal(cold)
+	warmJSON, _ := json.Marshal(warm)
+	if !bytes.Equal(coldJSON, warmJSON) {
+		t.Fatalf("warm replay differed from cold:\ncold=%s\nwarm=%s", coldJSON, warmJSON)
+	}
+
+	root := filepath.Join(cacheHome, "ratchet", "replay-"+replayCacheSchema)
+	dirs1, err := os.ReadDir(root)
+	if err != nil || len(dirs1) != 1 {
+		t.Fatalf("expected 1 cache config dir, got %v (err=%v)", dirs1, err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, dirs1[0].Name()))
+	if err != nil || len(entries) < 3 {
+		t.Fatalf("expected cached commit+diff entries, got %d (err=%v)", len(entries), err)
+	}
+
+	commitFiles(t, repo, map[string]string{
+		"ratchet.yaml": "version: 1\ncaps:\n  file_loc: 30\n",
+	}, base+7200)
+	if _, err := EvalReplay(ReplayOpts{Dir: repo, Ref: "HEAD", Step: 1}); err != nil {
+		t.Fatalf("reconfigured EvalReplay: %v", err)
+	}
+	dirs2, err := os.ReadDir(root)
+	if err != nil || len(dirs2) != 2 {
+		t.Fatalf("expected config change to create separate cache bucket, got %d dirs", len(dirs2))
+	}
+
+	noCacheHome := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", noCacheHome)
+	t.Setenv("RATCHET_NO_CACHE", "1")
+	if _, err := EvalReplay(ReplayOpts{Dir: repo, Ref: "HEAD", Step: 1}); err != nil {
+		t.Fatalf("no-cache EvalReplay: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(noCacheHome, "ratchet")); !os.IsNotExist(err) {
+		t.Fatalf("RATCHET_NO_CACHE=1 must not create cache dir")
+	}
+}

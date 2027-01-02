@@ -13,6 +13,8 @@ import (
 	"github.com/veleno-dev/ratchet/internal/source"
 )
 
+const Version = "0.11.0"
+
 type ScanOpts struct {
 	Dir    string
 	Ref    string

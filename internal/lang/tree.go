@@ -123,7 +123,7 @@ func (a treeAnalyzer) Analyze(files []model.SourceFile, cfg config.Config) Resul
 		if !ok || detected != a.spec.Lang || source.IsGenerated(sf.Path, sf.Data) {
 			continue
 		}
-		a.analyzeFile(sf, cfg, &res)
+		analyzeTreeFileCached(a, sf, cfg, &res)
 	}
 	return res
 }
