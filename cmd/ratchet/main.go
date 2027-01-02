@@ -25,6 +25,8 @@ func main() {
 		os.Exit(cmdUI(os.Args[2:]))
 	case "setup", "init":
 		os.Exit(cmdSetup(os.Args[2:]))
+	case "lint":
+		os.Exit(cmdLint(os.Args[2:]))
 	case "scan":
 		os.Exit(cmdScan(os.Args[2:]))
 	case "diff":
@@ -58,6 +60,7 @@ Checks (CLI / CI):
   ratchet scan [dir]            Snapshot audit of files, complexity, and structural debt
   ratchet diff --base <ref>     PR gate: fail only on regressions introduced since base
   ratchet window [dir]          Sliding-window bloat watchdog (--commits 15 | --since 14d)
+  ratchet lint [dir]            Run detected project linters (--fix, --only, --list)
 
 History & contracts:
   ratchet setup [dir]           Auto-detect tracked git files and install linters + CI
@@ -77,10 +80,22 @@ func targetDir(fs *flag.FlagSet) string {
 	return "."
 }
 
-func die(err error) int {
-	fmt.Fprintln(os.Stderr, "ratchet:", err)
-	return 2
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return strings.Split(raw, ",")
 }
+
+func exitCode(code int, err error) int {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ratchet:", err)
+		return 2
+	}
+	return code
+}
+
+func die(err error) int { return exitCode(2, err) }
 
 func cmdUI(args []string) int {
 	fs := flag.NewFlagSet("ui", flag.ExitOnError)
@@ -152,18 +167,14 @@ func cmdDiff(args []string) int {
 	freezeCSV := fs.String("freeze", "", "extra comma-separated frozen path prefixes")
 	cf := registerCheckFlags(fs)
 	fs.Parse(args)
-	code, err := run.Diff(os.Stdout, run.DiffOpts{
+	return exitCode(run.Diff(os.Stdout, run.DiffOpts{
 		Dir:       targetDir(fs),
 		Base:      *baseRef,
 		Head:      *headRef,
 		FreezeCSV: *freezeCSV,
 		Config:    *cf.cfgPath,
 		Format:    cf.resolvedFormat(),
-	})
-	if err != nil {
-		return die(err)
-	}
-	return code
+	}))
 }
 
 func cmdWindow(args []string) int {
@@ -175,7 +186,7 @@ func cmdWindow(args []string) int {
 	since := fs.String("since", "", "sliding window duration relative to ref (e.g. 14d, 2w, 72h)")
 	cf := registerCheckFlags(fs)
 	fs.Parse(args)
-	code, err := run.Window(os.Stdout, run.WindowOpts{
+	return exitCode(run.Window(os.Stdout, run.WindowOpts{
 		Dir:     targetDir(fs),
 		Ref:     *ref,
 		Base:    *baseRef,
@@ -184,11 +195,7 @@ func cmdWindow(args []string) int {
 		Since:   *since,
 		Config:  *cf.cfgPath,
 		Format:  cf.resolvedFormat(),
-	})
-	if err != nil {
-		return die(err)
-	}
-	return code
+	}))
 }
 
 func cmdReplay(args []string) int {
@@ -204,7 +211,7 @@ func cmdReplay(args []string) int {
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, or html")
 	fs.Parse(args)
-	code, err := run.Replay(os.Stdout, run.ReplayOpts{
+	return exitCode(run.Replay(os.Stdout, run.ReplayOpts{
 		Dir:     targetDir(fs),
 		Ref:     *ref,
 		Step:    *step,
@@ -216,11 +223,7 @@ func cmdReplay(args []string) int {
 		Format:  *format,
 		MA:      *ma,
 		Name:    *name,
-	})
-	if err != nil {
-		return die(err)
-	}
-	return code
+	}))
 }
 
 func cmdChart(args []string) int {
@@ -239,16 +242,12 @@ func cmdDigest(args []string) int {
 	checkPath := fs.String("check", "", "exit 1 if contract digest block in file is missing or stale")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	fs.Parse(args)
-	code, err := run.Digest(os.Stdout, run.DigestOpts{
+	return exitCode(run.Digest(os.Stdout, run.DigestOpts{
 		Dir:       targetDir(fs),
 		Config:    *cfgPath,
 		WritePath: *writePath,
 		CheckPath: *checkPath,
-	})
-	if err != nil {
-		return die(err)
-	}
-	return code
+	}))
 }
 
 func cmdSetup(args []string) int {
@@ -260,17 +259,13 @@ func cmdSetup(args []string) int {
 	onlyCSV := fs.String("only", "", "comma-separated linter IDs to install")
 	installDeps := fs.Bool("install-deps", false, "install missing linter dependencies without prompting")
 	fs.Parse(args)
-	var only []string
-	if strings.TrimSpace(*onlyCSV) != "" {
-		only = strings.Split(*onlyCSV, ",")
-	}
 	res, err := setup.Run(setup.Options{
 		Dir:         targetDir(fs),
 		Version:     version,
 		Yes:         *yes || *yesShort,
 		DryRun:      *dryRun,
 		Force:       *force,
-		Only:        only,
+		Only:        splitCSV(*onlyCSV),
 		Interactive: setup.IsTerminal(),
 		InstallDeps: *installDeps,
 		In:          os.Stdin,
@@ -281,6 +276,24 @@ func cmdSetup(args []string) int {
 	}
 	setup.RenderSummary(os.Stdout, res)
 	if res.HasFailedDeps() {
+		return 1
+	}
+	return 0
+}
+
+func cmdLint(args []string) int {
+	fs := flag.NewFlagSet("lint", flag.ExitOnError)
+	onlyCSV := fs.String("only", "", "comma-separated linter IDs to run")
+	fix := fs.Bool("fix", false, "pass auto-fix flags where supported")
+	list := fs.Bool("list", false, "list detected linters without running them")
+	fs.Parse(args)
+	res, err := setup.RunLint(setup.LintOptions{
+		Dir: targetDir(fs), Only: splitCSV(*onlyCSV), Fix: *fix, List: *list, Out: os.Stdout,
+	})
+	if err != nil {
+		return die(err)
+	}
+	if res.FailedCount() > 0 {
 		return 1
 	}
 	return 0

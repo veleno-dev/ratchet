@@ -30,6 +30,11 @@ ratchet setup --yes --dry-run [dir]
 ratchet setup --yes --install-deps [dir]
 ratchet setup --only ratchet,go-vet,ts-eslint [dir]
 
+# Run detected project linters (go-fmt, go-vet, golangci-lint, eslint/oxlint/biome, ruff, gdlint, actionlint)
+ratchet lint [dir]
+ratchet lint --fix [dir]
+ratchet lint --list [dir]
+
 # Local interactive web UI
 ratchet ui [dir]
 ratchet ui --addr 127.0.0.1:0 [dir]
