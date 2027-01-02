@@ -127,6 +127,8 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 	last := points[len(points)-1]
 	net := last.ProdLOC - first.ProdLOC
 	fmt.Fprintln(w, p.dim(strings.Repeat("─", sepW)))
+	fmt.Fprintln(w, p.bold(wowHeader))
+	fmt.Fprintln(w)
 	errText := fmt.Sprintf("%d → %d", first.Errors, last.Errors)
 	if last.Errors > 0 {
 		errText = p.boldRed(errText)
