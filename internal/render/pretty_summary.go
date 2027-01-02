@@ -1,10 +1,11 @@
 package render
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"path"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -75,22 +76,13 @@ func groupSummaryRules(viols []model.Violation) []ruleBucket {
 func sortSummaryBuckets(byRule map[string]*ruleBucket) []ruleBucket {
 	buckets := make([]ruleBucket, 0, len(byRule))
 	for _, b := range byRule {
-		sort.SliceStable(b.items, func(i, j int) bool {
-			if b.items[i].Head != b.items[j].Head {
-				return b.items[i].Head > b.items[j].Head
-			}
-			return b.items[i].File < b.items[j].File
+		slices.SortStableFunc(b.items, func(a, c model.Violation) int {
+			return cmp.Or(cmp.Compare(c.Head, a.Head), cmp.Compare(a.File, c.File))
 		})
 		buckets = append(buckets, *b)
 	}
-	sort.Slice(buckets, func(i, j int) bool {
-		if buckets[i].hasErr != buckets[j].hasErr {
-			return buckets[i].hasErr
-		}
-		if len(buckets[i].items) != len(buckets[j].items) {
-			return len(buckets[i].items) > len(buckets[j].items)
-		}
-		return buckets[i].rule < buckets[j].rule
+	slices.SortFunc(buckets, func(a, b ruleBucket) int {
+		return cmp.Or(compareBoolDesc(a.hasErr, b.hasErr), cmp.Compare(len(b.items), len(a.items)), cmp.Compare(a.rule, b.rule))
 	})
 	return buckets
 }
@@ -141,8 +133,8 @@ func isSummaryMetricRule(rule string) bool {
 
 func shortMetricTarget(v model.Violation) string {
 	if v.Rule == "func-complexity" || v.Rule == "func-params" {
-		if sym, _, ok := strings.Cut(humanMessage(v), ":"); ok && strings.TrimSpace(sym) != "" {
-			return strings.TrimSpace(sym)
+		if sym := violationSymbol(v); sym != "" {
+			return sym
 		}
 	}
 	if v.File != "" {

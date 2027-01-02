@@ -129,11 +129,7 @@ func LoadHistory(opts HistoryOpts) (HistoryStats, error) {
 	return stats, nil
 }
 
-func loadTreeProdFiles(repo, ref string, excludes []string) (map[string]bool, error) {
-	out, err := exec.Command("git", "-C", repo, "ls-tree", "-r", "--name-only", ref).Output()
-	if err != nil {
-		return nil, err
-	}
+func scanProdFileLines(out []byte, excludes []string) (map[string]bool, error) {
 	files := map[string]bool{}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -144,6 +140,14 @@ func loadTreeProdFiles(repo, ref string, excludes []string) (map[string]bool, er
 		}
 	}
 	return files, sc.Err()
+}
+
+func loadTreeProdFiles(repo, ref string, excludes []string) (map[string]bool, error) {
+	out, err := exec.Command("git", "-C", repo, "ls-tree", "-r", "--name-only", ref).Output()
+	if err != nil {
+		return nil, err
+	}
+	return scanProdFileLines(out, excludes)
 }
 
 func AddVirtualCommit(stats *HistoryStats, files map[string]bool, maxCommitFiles int) {
@@ -192,16 +196,8 @@ func ChangedProdFiles(repo, baseRef, headRef string, excludes []string) (map[str
 	if err != nil {
 		return nil, err
 	}
-	changed := map[string]bool{}
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := strings.TrimRight(sc.Text(), "\r")
-		if isProdSourcePath(line, excludes) {
-			changed[path.Clean(line)] = true
-		}
-	}
-	if err := sc.Err(); err != nil {
+	changed, err := scanProdFileLines(out, excludes)
+	if err != nil {
 		return nil, err
 	}
 	if headRef == "" {

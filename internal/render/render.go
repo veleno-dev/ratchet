@@ -77,6 +77,8 @@ type ScanInput struct {
 	Label      string
 	Report     model.Report
 	Violations []model.Violation
+	Files      []model.SourceFile
+	SourceDir  string
 	Config     config.Config
 	FailOnWarn bool
 }
@@ -88,6 +90,16 @@ type DiffInput struct {
 	BaseReport model.Report
 	HeadReport model.Report
 	Violations []model.Violation
+	Files      []model.SourceFile
+	SourceDir  string
+	FailOnWarn bool
+}
+
+type WindowInput struct {
+	Format     string
+	Report     analyze.WindowReport
+	Files      []model.SourceFile
+	SourceDir  string
 	FailOnWarn bool
 }
 
@@ -357,7 +369,10 @@ func renderReplayPlainFooter(w io.Writer, res ReplayResult, withWindow bool) {
 	}
 }
 
-func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn bool) error {
+func Window(w io.Writer, in WindowInput) error {
+	format := in.Format
+	rep := in.Report
+	failOnWarn := in.FailOnWarn
 	scope := fmt.Sprintf("last %d merges (%s..%s)", rep.Commits, rep.BaseSHA, rep.HeadSHA)
 	reverify := fmt.Sprintf("ratchet window --commits %d", rep.Commits)
 	if rep.Since != "" {
@@ -372,7 +387,7 @@ func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn boo
 	pass := !model.ShouldFail(rep.Violations, failOnWarn)
 	switch resolveFormat(w, format) {
 	case "pretty":
-		return renderWindowPretty(w, scope, rep, failOnWarn, prettyColor())
+		return renderWindowPretty(w, scope, in, prettyColor())
 	case "summary":
 		return renderSummary(w, rep.Violations, failOnWarn, UseColor(w), scope)
 	case "json":

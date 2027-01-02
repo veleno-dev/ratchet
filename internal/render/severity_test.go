@@ -126,7 +126,7 @@ func TestRender_WarnSeverity(t *testing.T) {
 				t.Errorf("diff text mismatch:\n%s", diffText.String())
 			}
 
-			if err := Window(&winText, "text", wrep, tc.failOnWarn); err != nil {
+			if err := Window(&winText, WindowInput{Format: "text", Report: wrep, FailOnWarn: tc.failOnWarn}); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(winText.String(), tc.wantText) || !strings.Contains(winText.String(), "[WARN]") {
@@ -151,7 +151,9 @@ func TestRender_WarnSeverity(t *testing.T) {
 				{"diff", &diffJSON, func() error {
 					return Diff(&diffJSON, DiffInput{Format: "json", BaseRef: "base", HeadRef: "head", BaseReport: rep, HeadReport: rep, Violations: warnOnly, FailOnWarn: tc.failOnWarn})
 				}},
-				{"window", &winJSON, func() error { return Window(&winJSON, "json", wrep, tc.failOnWarn) }},
+				{"window", &winJSON, func() error {
+					return Window(&winJSON, WindowInput{Format: "json", Report: wrep, FailOnWarn: tc.failOnWarn})
+				}},
 			} {
 				if err := entry.run(); err != nil {
 					t.Fatal(err)
