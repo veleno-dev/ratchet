@@ -374,3 +374,33 @@ func TestWindow_PRGateSingleCommitBase(t *testing.T) {
 		t.Fatalf("expected failing json report, got %+v", res)
 	}
 }
+
+func TestParseChannelRange_Base36(t *testing.T) {
+	cases := []struct {
+		raw     string
+		want    [2]int
+		wantErr bool
+	}{
+		{raw: "", want: [2]int{0, 0}},
+		{raw: "0", want: [2]int{1, 1}},
+		{raw: "z", want: [2]int{36, 36}},
+		{raw: "6-9", want: [2]int{7, 10}},
+		{raw: "a-f", want: [2]int{11, 16}},
+		{raw: "A-Z", want: [2]int{11, 36}},
+		{raw: "f-a", wantErr: true},
+		{raw: "10-20", wantErr: true},
+		{raw: "!", wantErr: true},
+	}
+	for _, tc := range cases {
+		got, err := parseChannelRange(tc.raw)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("parseChannelRange(%q) = %v, want error", tc.raw, got)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("parseChannelRange(%q) = (%v, %v), want (%v, nil)", tc.raw, got, err, tc.want)
+		}
+	}
+}

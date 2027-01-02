@@ -5,7 +5,17 @@ import (
 	"sort"
 )
 
-const wowChannelCount = 50
+const (
+	wowChannelCount  = 36
+	wowChannelLabels = "0123456789abcdefghijklmnopqrstuvwxyz"
+)
+
+func channelLabel(oneBased int) string {
+	if oneBased < 1 || oneBased > len(wowChannelLabels) {
+		return "?"
+	}
+	return wowChannelLabels[oneBased-1 : oneBased]
+}
 
 type fileSpan struct {
 	start float64
@@ -74,7 +84,7 @@ func buildChannelGrid(res ReplayResult) channelGrid {
 
 func (g *channelGrid) markOccupied(rowIdx int, totalLOC float64) {
 	for c := 0; c < wowChannelCount; c++ {
-		if g.winStart+float64(c)*g.chanWidth < totalLOC {
+		if g.winStart+float64(c)*g.chanWidth < totalLOC-1e-9 {
 			g.occupied[rowIdx][c] = true
 		}
 	}

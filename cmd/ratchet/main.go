@@ -202,7 +202,7 @@ func cmdReplay(args []string) int {
 	since := fs.String("since", "", "window duration when --check window (e.g. 14d, 2w)")
 	ma := fs.Int("ma", 3, "moving average window size in checkpoints")
 	name := fs.String("name", "", "repo label for trends and HTML charts")
-	channels := fs.String("channels", "", "zoom channel range A-B within 1..50 (e.g. 6-9)")
+	channels := fs.String("channels", "", "zoom channel range a-b within 0..z (e.g. 6-9 or a-f)")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
 	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, or html")
 	fs.Parse(args)

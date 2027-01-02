@@ -178,19 +178,20 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 		t.Fatalf("Replay heatmap pretty: %v", err)
 	}
 	hOut := heatBuf.String()
-	for _, want := range []string{wowHeaderTop, wowHeaderBot, "Files", "2 → 2 files", strings.Repeat(".", 34) + strings.Repeat(" ", 16), "Z", "scale 1..Z", ". unchanged", "zoom: ratchet replay", "errors 4 → 2"} {
+	wantRow0 := strings.Repeat(". ", 24) + strings.Repeat(" ", 23)
+	for _, want := range []string{wowHeader, "Files", "2 → 2 files", wantRow0, "Z", "scale 1..Z", ". unchanged", "zoom: ratchet replay", "errors 4 → 2"} {
 		if !strings.Contains(hOut, want) {
 			t.Errorf("replay channel printout missing %q:\n%s", want, hOut)
 		}
 	}
 
-	heat.ChannelRange = [2]int{1, 20}
+	heat.ChannelRange = [2]int{1, 15}
 	var zoomBuf bytes.Buffer
 	if err := Replay(&zoomBuf, "pretty", heat); err != nil {
 		t.Fatalf("Replay zoomed pretty: %v", err)
 	}
 	zOut := zoomBuf.String()
-	for _, want := range []string{"CHANNELS 01..20 → 50 SUB-CHANNELS", "Files in channel range (head)", "b.go"} {
+	for _, want := range []string{"CHANNELS 0..e → 36 SUB-CHANNELS (0..z)", "Files in channel range (head)", "b.go"} {
 		if !strings.Contains(zOut, want) {
 			t.Errorf("replay zoom printout missing %q:\n%s", want, zOut)
 		}
