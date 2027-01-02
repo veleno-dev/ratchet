@@ -35,7 +35,7 @@ ratchet ui [dir]
 ratchet ui --addr 127.0.0.1:0 [dir]
 
 # PR CI gate — fails only on regressions against base ref
-# Formats: text (default), json, agent (actionable fix list), github (annotations + step summary)
+# Formats: text (auto-pretty ANSI on TTY, plain in pipes), pretty, plain, json, agent, github
 # Pass --fail-on-warn to exit 1 when warnings (e.g. quality rules in warn mode) are reported.
 ratchet diff --base origin/main --format github
 

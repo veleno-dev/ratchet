@@ -131,7 +131,7 @@ func RenderSummary(out io.Writer, res Result) {
 		prefix = "[dry-run] "
 	}
 	for _, f := range res.Files {
-		fmt.Fprintf(out, "  %s%-9s %s\n", prefix, f.Status, f.Path)
+		fmt.Fprintf(out, "  %s%s %s\n", prefix, styleFileStatus(out, f.Status), f.Path)
 	}
 	RenderDeps(out, res.Deps, res.DryRun)
 }
@@ -144,11 +144,12 @@ func writeDetectedHeader(out io.Writer, info RepoInfo) {
 	} else {
 		scope = filepath.Join(info.Root, filepath.FromSlash(scope))
 	}
+	head := styleSetupHeader(out, "ratchet setup")
 	if len(langs) == 0 {
-		fmt.Fprintf(out, "ratchet setup — %s (%d tracked files, none matched)\n", scope, info.TrackedCount)
+		fmt.Fprintf(out, "%s — %s (%d tracked files, none matched)\n", head, scope, info.TrackedCount)
 		return
 	}
-	fmt.Fprintf(out, "ratchet setup — %s (%d tracked files: %s)\n", scope, info.TrackedCount, strings.Join(langs, ", "))
+	fmt.Fprintf(out, "%s — %s (%d tracked files: %s)\n", head, scope, info.TrackedCount, strings.Join(langs, ", "))
 }
 
 func detectedLabels(info RepoInfo) []string {

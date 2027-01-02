@@ -100,7 +100,9 @@ func Scan(w io.Writer, in ScanInput) error {
 	failOnWarn := in.FailOnWarn
 	errors, warnings := model.CountBySeverity(viols)
 	pass := !model.ShouldFail(viols, failOnWarn)
-	switch format {
+	switch resolveFormat(w, format) {
+	case "pretty":
+		return renderScanPretty(w, in, prettyColor(format))
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -231,7 +233,9 @@ func Diff(w io.Writer, in DiffInput) error {
 	reverify := fmt.Sprintf("ratchet diff --base %s", baseRef)
 	errors, warnings := model.CountBySeverity(viols)
 	pass := !model.ShouldFail(viols, failOnWarn)
-	switch format {
+	switch resolveFormat(w, format) {
+	case "pretty":
+		return renderDiffPretty(w, in, prettyColor(format))
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -286,7 +290,9 @@ func formatRuleCounts(m map[string]int) string {
 }
 
 func Replay(w io.Writer, format string, res ReplayResult) error {
-	switch format {
+	switch resolveFormat(w, format) {
+	case "pretty":
+		return renderReplayPretty(w, res, prettyColor(format))
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -379,7 +385,9 @@ func Window(w io.Writer, format string, rep analyze.WindowReport, failOnWarn boo
 	}
 	errors, warnings := model.CountBySeverity(rep.Violations)
 	pass := !model.ShouldFail(rep.Violations, failOnWarn)
-	switch format {
+	switch resolveFormat(w, format) {
+	case "pretty":
+		return renderWindowPretty(w, scope, rep, failOnWarn, prettyColor(format))
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")

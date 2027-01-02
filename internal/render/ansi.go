@@ -1,0 +1,131 @@
+package render
+
+import (
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+func isTTY(w io.Writer) bool {
+	file, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice != 0
+}
+
+func UseColor(w io.Writer) bool {
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	return isTTY(w)
+}
+
+func StyleANSI(color bool, code, text string) string {
+	if !color || text == "" {
+		return text
+	}
+	return "\x1b[" + code + "m" + text + "\x1b[0m"
+}
+
+func resolveFormat(w io.Writer, format string) string {
+	switch format {
+	case "", "text":
+		if isTTY(w) && os.Getenv("CI") == "" && os.Getenv("GITHUB_ACTIONS") == "" && os.Getenv("TERM") != "dumb" {
+			return "pretty"
+		}
+		return "plain"
+	default:
+		return format
+	}
+}
+
+func prettyColor(format string) bool {
+	_ = format
+	return os.Getenv("NO_COLOR") == ""
+}
+
+type palette struct {
+	color bool
+}
+
+func (p palette) wrap(code, text string) string { return StyleANSI(p.color, code, text) }
+
+func (p palette) bold(text string) string      { return p.wrap("1", text) }
+func (p palette) dim(text string) string       { return p.wrap("2", text) }
+func (p palette) red(text string) string       { return p.wrap("31", text) }
+func (p palette) green(text string) string     { return p.wrap("32", text) }
+func (p palette) yellow(text string) string    { return p.wrap("33", text) }
+func (p palette) cyan(text string) string      { return p.wrap("36", text) }
+func (p palette) boldRed(text string) string   { return p.wrap("1;31", text) }
+func (p palette) boldGreen(text string) string { return p.wrap("1;32", text) }
+func (p palette) boldCyan(text string) string  { return p.wrap("1;36", text) }
+
+func formatInt(n int) string {
+	negative := n < 0
+	if negative {
+		n = -n
+	}
+	raw := strconv.Itoa(n)
+	if len(raw) <= 3 {
+		if negative {
+			return "-" + raw
+		}
+		return raw
+	}
+	var out strings.Builder
+	lead := len(raw) % 3
+	if lead > 0 {
+		out.WriteString(raw[:lead])
+	}
+	for i := lead; i < len(raw); i += 3 {
+		if out.Len() > 0 {
+			out.WriteByte(',')
+		}
+		out.WriteString(raw[i : i+3])
+	}
+	if negative {
+		return "-" + out.String()
+	}
+	return out.String()
+}
+
+func padRight(text string, width int) string {
+	pad := width - utf8.RuneCountInString(text)
+	if pad <= 0 {
+		return text
+	}
+	return text + strings.Repeat(" ", pad)
+}
+
+func padLeft(text string, width int) string {
+	pad := width - utf8.RuneCountInString(text)
+	if pad <= 0 {
+		return text
+	}
+	return strings.Repeat(" ", pad) + text
+}
+
+func trimPrefixPath(text string, maxWidth int) string {
+	if utf8.RuneCountInString(text) <= maxWidth {
+		return text
+	}
+	if maxWidth <= 2 {
+		return text
+	}
+	parts := strings.Split(text, "/")
+	for i := 1; i < len(parts); i++ {
+		candidate := "…/" + strings.Join(parts[i:], "/")
+		if utf8.RuneCountInString(candidate) <= maxWidth {
+			return candidate
+		}
+	}
+	runes := []rune(text)
+	return "…" + string(runes[len(runes)-(maxWidth-1):])
+}

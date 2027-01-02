@@ -67,7 +67,7 @@ History & contracts:
   ratchet digest [dir]          Print, --write, or --check AGENTS.md contract block
   ratchet version               Print ratchet version
 
-Run "ratchet <command> -h" for flags and output formats (text, json, agent, github).
+Run "ratchet <command> -h" for flags and output formats (text, pretty, plain, json, agent, github).
 `, version)
 }
 
@@ -105,7 +105,7 @@ func cmdScan(args []string) int {
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	ref := fs.String("ref", "", "git ref to scan (default: working tree)")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
-	format := fs.String("format", "text", "output format: text, json, agent, or github")
+	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, agent, or github")
 	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
 	fs.Parse(args)
 	scanRes, err := run.EvalScan(run.ScanOpts{
@@ -138,7 +138,7 @@ func cmdDiff(args []string) int {
 	headRef := fs.String("head", "", "head git ref (default: working tree)")
 	freezeCSV := fs.String("freeze", "", "extra comma-separated frozen path prefixes")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
-	format := fs.String("format", "text", "output format: text, json, agent, or github")
+	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, agent, or github")
 	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
 	fs.Parse(args)
 	code, err := run.Diff(os.Stdout, run.DiffOpts{
@@ -164,7 +164,7 @@ func cmdWindow(args []string) int {
 	commitsN := fs.Int("commits", 0, "sliding window size in first-parent merges (default from config or 15)")
 	since := fs.String("since", "", "sliding window duration relative to ref (e.g. 14d, 2w, 72h)")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
-	format := fs.String("format", "text", "output format: text, json, agent, or github")
+	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, agent, or github")
 	failOnWarn := fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported")
 	fs.Parse(args)
 	code, err := run.Window(os.Stdout, run.WindowOpts{
@@ -195,7 +195,7 @@ func cmdReplay(args []string) int {
 	ma := fs.Int("ma", 3, "moving average window size in checkpoints")
 	name := fs.String("name", "", "repo label for trends and HTML charts")
 	cfgPath := fs.String("config", "", "path to ratchet.yaml")
-	format := fs.String("format", "text", "output format: text, json, or html")
+	format := fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, plain, json, or html")
 	fs.Parse(args)
 	code, err := run.Replay(os.Stdout, run.ReplayOpts{
 		Dir:     targetDir(fs),
