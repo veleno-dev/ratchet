@@ -30,8 +30,8 @@ ratchet setup --yes --dry-run [dir]
 ratchet setup --yes --install-deps [dir]
 ratchet setup --only ratchet,go-vet,ts-eslint [dir]
 
-# Local interactive web UI (opens browser in interactive terminals; bare `ratchet` does the same)
-ratchet
+# Local interactive web UI
+ratchet ui [dir]
 ratchet ui --addr 127.0.0.1:0 [dir]
 
 # PR CI gate — fails only on regressions against base ref

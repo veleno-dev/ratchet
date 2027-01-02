@@ -18,9 +18,6 @@ const version = "0.11.0"
 
 func main() {
 	if len(os.Args) < 2 {
-		if ui.IsInteractive() {
-			os.Exit(cmdUI(nil))
-		}
 		usage(os.Stdout)
 		return
 	}
@@ -46,9 +43,6 @@ func main() {
 	case "-h", "--help", "help":
 		usage(os.Stdout)
 	default:
-		if info, err := os.Stat(os.Args[1]); err == nil && info.IsDir() && ui.IsInteractive() {
-			os.Exit(cmdUI(os.Args[1:]))
-		}
 		fmt.Fprintf(os.Stderr, "ratchet: unknown command %q\n\n", os.Args[1])
 		usage(os.Stderr)
 		os.Exit(2)
@@ -59,8 +53,7 @@ func usage(w io.Writer) {
 	fmt.Fprintf(w, `ratchet %s — architectural bloat ratchet for Go, TypeScript, and Python
 
 Interactive inspector:
-  ratchet [dir]                 Open local web UI in your browser
-  ratchet ui [dir]              Open web UI (--addr 127.0.0.1:0, --no-open)
+  ratchet ui [dir]              Open local web UI (--addr 127.0.0.1:0, --no-open)
 
 Checks (CLI / CI):
   ratchet scan [dir]            Snapshot audit of files, complexity, and structural debt

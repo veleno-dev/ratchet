@@ -34,17 +34,6 @@ type server struct {
 	indexHTML []byte
 }
 
-func IsInteractive() bool {
-	if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
-		return false
-	}
-	info, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
-}
-
 func NewHandler(opts Options) (http.Handler, error) {
 	if opts.Dir == "" {
 		opts.Dir = "."
