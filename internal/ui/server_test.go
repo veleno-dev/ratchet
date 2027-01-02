@@ -74,8 +74,7 @@ func TestHandler_ServesAssetsAndEndpoints(t *testing.T) {
 		{name: "overview", path: "/api/overview", wantSubstr: "\"prod_loc\""},
 		{name: "diff", path: "/api/diff?base=HEAD~1", wantSubstr: "\"base_ref\""},
 		{name: "window", path: "/api/window?commits=5", wantSubstr: "\"has_history\""},
-		{name: "waterfall", path: "/api/waterfall?step=1&limit=10", wantSubstr: "\"channels\""},
-		{name: "waterfall_zoom", path: "/api/waterfall?step=1&limit=10&channels=0-5", wantSubstr: "\"zoomed\":true"},
+		{name: "waterfall", path: "/api/waterfall?step=1&limit=10", wantSubstr: "\"peak_loc\""},
 		{name: "repos", path: "/api/repos", wantSubstr: "\"repos\""},
 		{name: "rules", path: "/api/rules", wantSubstr: "\"digest\""},
 		{name: "file", path: "/api/file?path=main.go&line=5", wantSubstr: "\"focus\":true"},
@@ -198,6 +197,17 @@ func TestHandler_RepoSwitcherAndLocalhostSubdomain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
+
+	t.Run("assets_disable_cache", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, newTestRequest(http.MethodGet, "/assets/app.js"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("want Cache-Control no-store, got %q", got)
+		}
+	})
 
 	t.Run("allows_localhost_subdomain", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)

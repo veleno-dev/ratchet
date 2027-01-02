@@ -56,7 +56,7 @@ func NewHandler(opts Options) (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", srv.handleIndex)
-	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.FS(sub))))
+	mux.Handle("GET /assets/", noStoreHandler(http.StripPrefix("/assets/", http.FileServer(http.FS(sub)))))
 	mux.HandleFunc("GET /api/repos", srv.handleRepos)
 	mux.HandleFunc("GET /api/overview", srv.handleOverview)
 	mux.HandleFunc("GET /api/diff", srv.handleDiff)
@@ -115,6 +115,13 @@ func detectRepoMetaLight(dir string) string {
 		return filepath.Base(dir)
 	}
 	return filepath.Base(absPath)
+}
+
+func noStoreHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func localhostGuard(next http.Handler) http.Handler {

@@ -1,9 +1,10 @@
-import { esc, fetchJSON, fmtInt, passTag, sevTag } from "./format.js";
+import { esc, fetchJSON, fmtInt, passTag } from "./format.js";
 import { renderFindings, renderOverview } from "./overview.js";
 import { renderDiffView, renderWindowView } from "./diff_window.js";
 import { renderRulesView } from "./rules.js";
-import { renderWaterfallView } from "./waterfall.js";
+import { handleWaterfallEscape, handleWaterfallKey, renderWaterfallView } from "./waterfall.js";
 import { initRepoPicker } from "./repo_picker.js";
+import { initCodeDrawer } from "./drawer.js";
 
 const VIEWS = ["overview", "findings", "diff", "window", "waterfall", "rules"];
 const REPO_STORAGE_KEY = "ratchet-active-repo";
@@ -20,7 +21,7 @@ const state = {
   rulesFilter: { scope: "", query: "" },
   diffOpts: { base: "" },
   windowOpts: { mode: "commits:15" },
-  waterfallOpts: { step: 0, limit: 100, channels: "" },
+  waterfallOpts: { step: 0, limit: 100, zoom: { prefix: "", range: null }, selectedRow: -1 },
 };
 
 const els = {
@@ -29,17 +30,13 @@ const els = {
   repoRef: document.getElementById("repo-ref"),
   topStatus: document.getElementById("top-status"),
   railMeta: document.getElementById("rail-meta"),
-  drawer: document.getElementById("drawer"),
-  drawerBackdrop: document.getElementById("drawer-backdrop"),
-  drawerMeta: document.getElementById("drawer-meta"),
-  drawerTitle: document.getElementById("drawer-title"),
-  drawerBody: document.getElementById("drawer-body"),
   keysModal: document.getElementById("keys-modal"),
   themeBtn: document.getElementById("theme-btn"),
   toast: document.getElementById("toast"),
 };
 
 let repoPicker = null;
+let codeDrawer = null;
 
 init();
 
@@ -58,6 +55,7 @@ function apiURL(endpoint) {
 
 function init() {
   initTheme();
+  codeDrawer = initCodeDrawer({ apiURL, copyText: copyToClipboard });
   repoPicker = initRepoPicker({
     getCurrentDir: () => (state.overview ? state.overview.meta.path : state.dir),
     onSelect: selectRepo,
@@ -85,7 +83,8 @@ function selectRepo(path) {
   state.waterfall = null;
   state.rules = null;
   state.diffOpts.base = "";
-  state.waterfallOpts.channels = "";
+  state.waterfallOpts.zoom = { prefix: "", range: null };
+  state.waterfallOpts.selectedRow = -1;
   setCount("cnt-diff", 0);
   setCount("cnt-window", 0);
   els.root.innerHTML = '<div class="loading-row">Scanning repository…</div>';
@@ -102,6 +101,9 @@ function applyTheme(light) {
   document.documentElement.dataset.theme = light ? "light" : "dark";
   els.themeBtn.textContent = light ? "Dark" : "Light";
   localStorage.setItem("ratchet-theme", light ? "light" : "dark");
+  if (state.view === "waterfall" && state.overview) {
+    renderCurrentView();
+  }
 }
 
 function bindChrome() {
@@ -123,8 +125,6 @@ function bindChrome() {
   els.keysModal.onclick = event => {
     if (event.target === els.keysModal) setModalOpen(false);
   };
-  document.getElementById("drawer-close").onclick = closeDrawer;
-  els.drawerBackdrop.onclick = closeDrawer;
 }
 
 function bindKeys() {
@@ -154,12 +154,15 @@ function bindKeys() {
     if (event.key === "r") rescanAll();
     if (event.key === "t") applyTheme(document.documentElement.dataset.theme !== "light");
     if (event.key === "?") setModalOpen(!els.keysModal.classList.contains("open"));
+    if (state.view === "waterfall") {
+      handleWaterfallKey(event, state.waterfallOpts, state.waterfall, renderCurrentView);
+    }
   });
 }
 
 function handleEscape() {
-  if (els.drawer.classList.contains("open")) {
-    closeDrawer();
+  if (codeDrawer && codeDrawer.isOpen()) {
+    codeDrawer.close();
     return;
   }
   if (repoPicker && repoPicker.isOpen()) {
@@ -170,9 +173,8 @@ function handleEscape() {
     setModalOpen(false);
     return;
   }
-  if (state.view === "waterfall" && state.waterfallOpts.channels) {
-    state.waterfallOpts.channels = "";
-    loadWaterfall();
+  if (state.view === "waterfall") {
+    handleWaterfallEscape(state.waterfallOpts, renderCurrentView);
   }
 }
 
@@ -251,12 +253,12 @@ function setCount(id, val) {
 
 function renderCurrentView() {
   if (!state.overview) return;
-  const oldPanel = els.root.querySelector("#wf-panel");
-  if (oldPanel && oldPanel._cleanupMouseUp) oldPanel._cleanupMouseUp();
+  const oldWrap = els.root.querySelector("#wf-canvas-wrap");
+  if (oldWrap && oldWrap._cleanupWaterfall) oldWrap._cleanupWaterfall();
   const meta = state.overview.meta;
   const common = {
-    openFile: (path, line) => openCodeDrawer(path, line, null),
-    openViolation: v => openCodeDrawer(v.file || v.target, v.line || 0, v),
+    openFile: (path, line) => codeDrawer.open(path, line, null),
+    openViolation: v => codeDrawer.open(v.file || v.target, v.line || 0, v),
     jumpRule: rule => {
       state.findingFilter = { level: "all", rule: rule, query: "" };
       switchView("findings");
@@ -320,12 +322,10 @@ async function loadWindow() {
 }
 
 async function loadWaterfall() {
-  const qs =
-    "step=" + state.waterfallOpts.step +
-    "&limit=" + state.waterfallOpts.limit +
-    (state.waterfallOpts.channels ? "&channels=" + encodeURIComponent(state.waterfallOpts.channels) : "");
+  const qs = "step=" + state.waterfallOpts.step + "&limit=" + state.waterfallOpts.limit;
   try {
     state.waterfall = await fetchJSON(apiURL("/api/waterfall?" + qs));
+    state.waterfallOpts.selectedRow = -1;
     if (state.view === "waterfall") renderCurrentView();
   } catch (err) {
     if (state.view === "waterfall") els.root.innerHTML = '<div class="error-banner">' + esc(err.message) + "</div>";
@@ -339,59 +339,6 @@ async function loadRules() {
   } catch (err) {
     if (state.view === "rules") els.root.innerHTML = '<div class="error-banner">' + esc(err.message) + "</div>";
   }
-}
-
-async function openCodeDrawer(filePath, line, violation) {
-  els.drawerMeta.innerHTML = violation ? sevTag(violation.severity || "error") + ' <span class="mono muted">' + esc(violation.rule) + "</span>" : '<span class="tag off">FILE</span>';
-  els.drawerTitle.textContent = filePath + (line > 0 ? ":" + line : "");
-  els.drawerBody.innerHTML = '<div class="loading-row">Loading source…</div>';
-  els.drawer.classList.add("open");
-  els.drawerBackdrop.classList.add("open");
-  els.drawer.setAttribute("aria-hidden", "false");
-  let snippetHTML = "";
-  if ((filePath && filePath.indexOf("/") >= 0) || (filePath && filePath.indexOf(".") >= 0)) {
-    try {
-      const snip = await fetchJSON(apiURL("/api/file?path=" + encodeURIComponent(filePath) + "&line=" + (line || 1)));
-      snippetHTML = renderSnippet(snip);
-    } catch (err) {
-      snippetHTML = '<div class="empty-state">' + esc(err.message) + "</div>";
-    }
-  }
-  const detailHTML = violation ? renderViolationDetail(violation) : "";
-  els.drawerBody.innerHTML = detailHTML + '<div class="drawer-section"><h2>Source excerpt</h2>' + snippetHTML + "</div>";
-  const copyWaiver = els.drawerBody.querySelector("#copy-waiver");
-  if (copyWaiver && violation) {
-    copyWaiver.onclick = function onCopyWaiver() {
-      const yaml = "waivers:\n  - rule: " + JSON.stringify(violation.rule || "") + "\n    target: " + JSON.stringify(violation.target || "") + "\n    reason: \"TODO: explain why\"";
-      copyToClipboard(yaml, "Waiver YAML copied");
-    };
-  }
-}
-
-function renderViolationDetail(v) {
-  return (
-    '<div class="drawer-section">' +
-      "<p>" + esc(v.message) + "</p>" +
-      (v.fix ? '<p class="muted"><strong>Fix:</strong> ' + esc(v.fix) + "</p>" : "") +
-      '<button type="button" class="btn" id="copy-waiver">Copy waiver YAML</button>' +
-    "</div>"
-  );
-}
-
-function renderSnippet(snip) {
-  const lines = [];
-  for (let i = 0; i < snip.lines.length; i++) {
-    const l = snip.lines[i];
-    const cls = l.focus ? "code-line focus" : "code-line";
-    lines.push('<div class="' + cls + '"><span class="line-no">' + l.number + "</span><span>" + esc(l.text) + "</span></div>");
-  }
-  return '<div class="code-view">' + lines.join("") + "</div>";
-}
-
-function closeDrawer() {
-  els.drawer.classList.remove("open");
-  els.drawerBackdrop.classList.remove("open");
-  els.drawer.setAttribute("aria-hidden", "true");
 }
 
 function setModalOpen(open) {
