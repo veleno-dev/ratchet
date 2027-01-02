@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -70,7 +69,6 @@ func EvalReplay(opts ReplayOpts) (render.ReplayResult, error) {
 		res.WindowRuleCounts = map[string]int{}
 	}
 	prevSHA := ""
-	seenFiles := map[string]bool{}
 	for i, commit := range state.commits {
 		if i != 0 && i != len(state.commits)-1 && i%opts.Step != 0 {
 			continue
@@ -79,7 +77,6 @@ func EvalReplay(opts ReplayOpts) (render.ReplayResult, error) {
 		if err != nil {
 			return render.ReplayResult{}, err
 		}
-		recordBirthOrder(&res.FileOrder, seenFiles, pt.FileLOC)
 		prevSHA = commit.SHA
 		res.Points = append(res.Points, pt)
 	}
@@ -120,18 +117,6 @@ func parseChannelIndex(raw string) (int, bool) {
 		return 0, false
 	}
 	return idx + 1, true
-}
-
-func recordBirthOrder(order *[]string, seen map[string]bool, fileLOC map[string]int) {
-	var fresh []string
-	for f, loc := range fileLOC {
-		if loc > 0 && !seen[f] {
-			seen[f] = true
-			fresh = append(fresh, f)
-		}
-	}
-	sort.Strings(fresh)
-	*order = append(*order, fresh...)
 }
 
 func Replay(out io.Writer, opts ReplayOpts) (int, error) {

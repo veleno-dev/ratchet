@@ -166,8 +166,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 
 	var heatBuf bytes.Buffer
 	heat := ReplayResult{
-		Repo:      "ratchet",
-		FileOrder: []string{"a.go", "b.go", "c.go"},
+		Repo: "ratchet",
 		Points: []ReplayPoint{
 			{Index: 1, Date: "2027-01-01", ProdLOC: 500, Errors: 4, FileLOC: map[string]int{"a.go": 250, "b.go": 250}},
 			{Index: 2, Date: "2027-01-02", ProdLOC: 500, Errors: 4, FileLOC: map[string]int{"a.go": 250, "b.go": 250}, FileDelta: map[string][2]int{"a.go": {100, 100}}},
@@ -179,7 +178,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 	}
 	hOut := heatBuf.String()
 	wantRow0 := strings.Repeat(". ", 18) + strings.Repeat(" ", 35)
-	for _, want := range []string{wowHeader, "Files", "2 → 2 files", wantRow0, "Z", "scale 1..Z", ". unchanged", "zoom: ratchet replay", "errors 4 → 2"} {
+	for _, want := range []string{"CHANNELS 0..z (tree order)", wowHeader, "Files", "2 → 2 files", wantRow0, "Z", "scale 1..Z", ". unchanged", "zoom: ratchet replay", "errors 4 → 2"} {
 		if !strings.Contains(hOut, want) {
 			t.Errorf("replay channel printout missing %q:\n%s", want, hOut)
 		}
@@ -194,7 +193,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 		t.Fatalf("Replay zoomed pretty: %v", err)
 	}
 	zOut := zoomBuf.String()
-	for _, want := range []string{"CHANNELS 0..e → 36 SUB-CHANNELS (0..z)", "Files in channel range (head)", "b.go"} {
+	for _, want := range []string{"CHANNELS 0..e → 36 SUB-CHANNELS (0..z)", "Files in channel range", "a.go", "deleted", "b.go"} {
 		if !strings.Contains(zOut, want) {
 			t.Errorf("replay zoom printout missing %q:\n%s", want, zOut)
 		}
@@ -220,39 +219,29 @@ func TestFormatInt_Separators(t *testing.T) {
 	}
 }
 
-func TestChannelGrid_CompactionNextRow(t *testing.T) {
+func TestChannelGrid_StableTreeOrder(t *testing.T) {
 	res := ReplayResult{
-		FileOrder: []string{"a.go", "b.go", "c.go"},
 		Points: []ReplayPoint{
-			{Index: 1, ProdLOC: 500, FileLOC: map[string]int{"a.go": 250, "b.go": 250}},
-			{Index: 2, ProdLOC: 750, FileLOC: map[string]int{"b.go": 250, "c.go": 500}, FileDelta: map[string][2]int{"a.go": {0, 250}, "c.go": {500, 0}}},
-			{Index: 3, ProdLOC: 750, FileLOC: map[string]int{"b.go": 250, "c.go": 500}},
+			{Index: 1, ProdLOC: 500, FileLOC: map[string]int{"cmd/app/main.go": 250, "internal/z/z.go": 250}},
+			{Index: 2, ProdLOC: 750, FileLOC: map[string]int{"internal/m/m.go": 500, "internal/z/z.go": 250}, FileDelta: map[string][2]int{"cmd/app/main.go": {0, 250}, "internal/m/m.go": {500, 0}}},
+			{Index: 3, ProdLOC: 750, FileLOC: map[string]int{"internal/m/m.go": 500, "internal/z/z.go": 250}},
 		},
 	}
 	grid := buildChannelGrid(res)
+	// Tree order: cmd/app/main.go (0..8), internal/m/m.go (9..26), internal/z/z.go (27..35).
 	for c := 0; c < 9; c++ {
-		if grid.rows[1][c][0] != 0 || grid.rows[1][c][1] == 0 {
-			t.Errorf("row 1 ch %d: want deletion only, got %v", c, grid.rows[1][c])
+		if !grid.occupied[0][c] || grid.rows[1][c][1] == 0 || grid.occupied[2][c] {
+			t.Errorf("ch %d (cmd): occ0=%v row1=%v occ2=%v", c, grid.occupied[0][c], grid.rows[1][c], grid.occupied[2][c])
 		}
 	}
-	for c := 9; c < 18; c++ {
-		if !grid.occupied[1][c] || grid.rows[1][c] != [2]int{} {
-			t.Errorf("row 1 ch %d: want untouched occupied, got occ=%v delta=%v", c, grid.occupied[1][c], grid.rows[1][c])
-		}
-	}
-	for c := 18; c < 36; c++ {
-		if grid.rows[1][c][0] == 0 || grid.rows[1][c][1] != 0 {
-			t.Errorf("row 1 ch %d: want new-file addition only, got %v", c, grid.rows[1][c])
-		}
-	}
-	for c := 0; c < 27; c++ {
-		if !grid.occupied[2][c] {
-			t.Errorf("row 2 ch %d: want compacted occupied", c)
+	for c := 9; c < 27; c++ {
+		if grid.occupied[0][c] || grid.rows[1][c][0] == 0 || !grid.occupied[2][c] {
+			t.Errorf("ch %d (internal/m): occ0=%v row1=%v occ2=%v", c, grid.occupied[0][c], grid.rows[1][c], grid.occupied[2][c])
 		}
 	}
 	for c := 27; c < 36; c++ {
-		if grid.occupied[2][c] {
-			t.Errorf("row 2 ch %d: want freed empty channel after compaction", c)
+		if !grid.occupied[0][c] || !grid.occupied[1][c] || !grid.occupied[2][c] || grid.rows[1][c] != [2]int{} {
+			t.Errorf("ch %d (internal/z): must stay stable occupied", c)
 		}
 	}
 }

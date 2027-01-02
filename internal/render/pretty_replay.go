@@ -78,7 +78,7 @@ func renderWowChannelPrintout(w io.Writer, p palette, res ReplayResult, width in
 }
 
 func (g channelGrid) renderHeader(w io.Writer, p palette, colHdr string, rangeW, width int) int {
-	title := "CHANNELS 0..z (oldest → newest)"
+	title := "CHANNELS 0..z (tree order)"
 	if g.zoomed {
 		title = fmt.Sprintf("CHANNELS %s..%s → 36 SUB-CHANNELS (0..z)", channelLabel(g.zoomRange[0]), channelLabel(g.zoomRange[1]))
 	}
@@ -155,10 +155,10 @@ func renderWowFooter(w io.Writer, p palette, points []ReplayPoint, grid channelG
 func renderZoomedFiles(w io.Writer, p palette, entries []channelFileEntry) {
 	fmt.Fprintln(w)
 	if len(entries) == 0 {
-		fmt.Fprintln(w, p.dim("no living files in this channel range at head"))
+		fmt.Fprintln(w, p.dim("no files in this channel range"))
 		return
 	}
-	fmt.Fprintln(w, p.bold("Files in channel range (head)"))
+	fmt.Fprintln(w, p.bold("Files in channel range"))
 	for _, e := range entries {
 		span := fmt.Sprintf("%s..%s", channelLabel(e.startCh), channelLabel(e.endCh))
 		if e.startCh == e.endCh {
@@ -168,7 +168,11 @@ func renderZoomedFiles(w io.Writer, p palette, entries []channelFileEntry) {
 		if e.totalAdd > 0 || e.totalDel > 0 {
 			delta = fmt.Sprintf("  +%s/-%s", formatInt(e.totalAdd), formatInt(e.totalDel))
 		}
-		fmt.Fprintf(w, "  %s  %-42s %5s LOC%s\n", p.cyan(span), e.path, formatInt(e.loc), p.dim(delta))
+		sizeText := fmt.Sprintf("%5s LOC", formatInt(e.loc))
+		if e.loc == 0 {
+			sizeText = p.dim(padLeft("deleted", 9))
+		}
+		fmt.Fprintf(w, "  %s  %-42s %s%s\n", p.cyan(span), e.path, sizeText, p.dim(delta))
 	}
 }
 
