@@ -4,14 +4,16 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/veleno-dev/ratchet/internal/analyze"
 	"github.com/veleno-dev/ratchet/internal/config"
 	"github.com/veleno-dev/ratchet/internal/model"
 )
 
-func TestPretty_ScanFormattingAndColor(t *testing.T) {
-	t.Setenv("NO_COLOR", "")
+func TestPretty_ScanGroupedAndWidthBounded(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("COLUMNS", "86")
 	rep := model.Report{
 		FileCount:     12,
 		ProdLOC:       1540,
@@ -21,7 +23,10 @@ func TestPretty_ScanFormattingAndColor(t *testing.T) {
 		FuncTail:      model.FuncTailStats{Count: 40, P50: 14, P95: 38, P99: 62, Max: 88},
 	}
 	viols := []model.Violation{
-		{Rule: "func-complexity", Severity: model.SeverityWarn, File: "internal/a/a.go", Line: 10, Message: "internal/a/a.go:10: Foo complexity 22 (max 18)", Fix: "Flatten Foo."},
+		{Rule: "func-complexity", Severity: model.SeverityWarn, Target: "internal/a/a.go:Small", File: "internal/a/a.go", Line: 10, Head: 22, Message: "Small has cognitive complexity 22 (max 18)"},
+		{Rule: "func-complexity", Severity: model.SeverityWarn, Target: "internal/a/a.go:Huge", File: "internal/a/a.go", Line: 40, Head: 95, Message: "Huge has cognitive complexity 95 (max 18)"},
+		{Rule: "test-name", Severity: model.SeverityWarn, Target: "internal/a/a_test.go:TestOne", File: "internal/a/a_test.go", Line: 12, Message: "test name TestOneVeryLongName is too verbose (6-word run)"},
+		{Rule: "test-name", Severity: model.SeverityWarn, Target: "internal/a/a_test.go:TestTwo", File: "internal/a/a_test.go", Line: 34, Message: "test name TestTwoVeryLongName is too verbose (6-word run)"},
 		{Rule: "pkg-island", Severity: model.SeverityWarn, Target: "internal/analyze", Message: "internal/analyze has 2 islands"},
 		{Rule: "code-golf", Severity: model.SeverityError, File: "internal/a/b.go", Line: 5, Message: "internal/a/b.go:5: vowelless name bcfg", Fix: "Rename bcfg."},
 	}
@@ -32,35 +37,46 @@ func TestPretty_ScanFormattingAndColor(t *testing.T) {
 	}
 	out := buf.String()
 	for _, want := range []string{
-		"\x1b[",
-		"Scanning .",
-		"1,540 prod LOC",
-		"✗ fail",
-		"! warn",
-		"internal/analyze",
-		"└─ fix: Rename bcfg.",
-		"Summary:",
-		"code-golf ×1",
-		"func-complexity ×1",
+		"ratchet scan · .",
+		"Errors (1)",
+		"✗ code-golf (1)",
+		"└─ Rename bcfg.",
+		"Complexity & Size (2)",
+		"func-complexity (2)",
+		"95  Huge",
+		"Structure & Coupling (1)",
+		"Naming & Style (2)",
+		"×2  lines 12, 34",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("pretty scan missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "└─ fix: Flatten Foo.") {
-		t.Errorf("non-blocking scan warn should omit repetitive fix line:\n%s", out)
+	if strings.Index(out, "95  Huge") > strings.Index(out, "22  Small") {
+		t.Errorf("expected worst-first ordering (95 before 22):\n%s", out)
 	}
-	if strings.Contains(out, "internal/a/a.go:10: Foo") {
-		t.Errorf("duplicate file:line prefix should be trimmed from detail:\n%s", out)
+	if strings.Index(out, "Errors (1)") > strings.Index(out, "Complexity & Size") {
+		t.Errorf("errors must render before warning categories:\n%s", out)
 	}
-	if strings.Index(out, "✗ fail") > strings.Index(out, "! warn") {
-		t.Errorf("errors must render before warnings:\n%s", out)
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if utf8.RuneCountInString(line) > 86 {
+			t.Errorf("line exceeds 86 cols (%d): %q", utf8.RuneCountInString(line), line)
+		}
 	}
 }
 
-func TestPretty_NoColorAndPlainFallback(t *testing.T) {
+func TestPretty_ColorNoColorAndPlain(t *testing.T) {
 	viols := []model.Violation{
 		{Rule: "code-golf", Severity: model.SeverityWarn, File: "a.go", Line: 3, Message: "bad name"},
+	}
+
+	t.Setenv("NO_COLOR", "")
+	var colorBuf bytes.Buffer
+	if err := Scan(&colorBuf, ScanInput{Format: "pretty", Label: ".", Violations: viols, Config: config.Default()}); err != nil {
+		t.Fatalf("Scan pretty color: %v", err)
+	}
+	if !strings.Contains(colorBuf.String(), "\x1b[") {
+		t.Errorf("expected ANSI codes in pretty output:\n%s", colorBuf.String())
 	}
 
 	t.Setenv("NO_COLOR", "1")
@@ -71,11 +87,7 @@ func TestPretty_NoColorAndPlainFallback(t *testing.T) {
 	if strings.Contains(noColorBuf.String(), "\x1b[") {
 		t.Errorf("NO_COLOR=1 must suppress ANSI escapes:\n%s", noColorBuf.String())
 	}
-	if !strings.Contains(noColorBuf.String(), "Summary:") {
-		t.Errorf("NO_COLOR=1 should keep pretty layout:\n%s", noColorBuf.String())
-	}
 
-	t.Setenv("NO_COLOR", "")
 	var plainBuf bytes.Buffer
 	if err := Scan(&plainBuf, ScanInput{Format: "plain", Label: ".", Violations: viols, Config: config.Default()}); err != nil {
 		t.Fatalf("Scan plain: %v", err)
@@ -86,7 +98,8 @@ func TestPretty_NoColorAndPlainFallback(t *testing.T) {
 }
 
 func TestPretty_DiffWindowReplay(t *testing.T) {
-	t.Setenv("NO_COLOR", "")
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("COLUMNS", "86")
 	var diffBuf bytes.Buffer
 	err := Diff(&diffBuf, DiffInput{
 		Format:     "pretty",
@@ -98,7 +111,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Diff pretty: %v", err)
 	}
-	if !strings.Contains(diffBuf.String(), "Diffing origin/main → WORKTREE") || !strings.Contains(diffBuf.String(), "✓ no violations") {
+	if !strings.Contains(diffBuf.String(), "ratchet diff · origin/main → WORKTREE") || !strings.Contains(diffBuf.String(), "✓ No violations") {
 		t.Errorf("unexpected diff pretty:\n%s", diffBuf.String())
 	}
 
@@ -116,7 +129,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 	if err := Window(&winBuf, "pretty", wrep, false); err != nil {
 		t.Fatalf("Window pretty: %v", err)
 	}
-	if !strings.Contains(winBuf.String(), "Window  last 10 merges") || !strings.Contains(winBuf.String(), "Summary:") {
+	if !strings.Contains(winBuf.String(), "ratchet window · last 10 merges") || !strings.Contains(winBuf.String(), "PASS") {
 		t.Errorf("unexpected window pretty:\n%s", winBuf.String())
 	}
 
@@ -137,8 +150,47 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 	if err := Replay(&repBuf, "pretty", res); err != nil {
 		t.Fatalf("Replay pretty: %v", err)
 	}
-	if !strings.Contains(repBuf.String(), "Replay  ratchet") || !strings.Contains(repBuf.String(), "ALERT") {
-		t.Errorf("unexpected replay pretty (expected ALERT for alerted checkpoints):\n%s", repBuf.String())
+	if !strings.Contains(repBuf.String(), "ratchet replay · ratchet") || !strings.Contains(repBuf.String(), "ALERT") {
+		t.Errorf("unexpected replay pretty:\n%s", repBuf.String())
+	}
+}
+
+func TestPretty_CollapseAllAndNarrowWidth(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	t.Setenv("COLUMNS", "64")
+	var viols []model.Violation
+	for i := 1; i <= 8; i++ {
+		viols = append(viols, model.Violation{
+			Rule:     "func-complexity",
+			Severity: model.SeverityWarn,
+			Target:   "internal/a/file.go:Fn",
+			File:     "internal/a/file.go",
+			Line:     i * 10,
+			Head:     18 + i,
+			Message:  "Fn has cognitive complexity 25 (max 18)",
+			Fix:      "Flatten Fn.",
+		})
+	}
+
+	var compact bytes.Buffer
+	if err := Scan(&compact, ScanInput{Format: "pretty", Label: ".", Violations: viols, Config: config.Default(), FailOnWarn: true}); err != nil {
+		t.Fatalf("Scan compact: %v", err)
+	}
+	if !strings.Contains(compact.String(), "… +3 more") || !strings.Contains(compact.String(), "Tip: --all") {
+		t.Fatalf("expected preview collapse in compact scan:\n%s", compact.String())
+	}
+	for _, line := range strings.Split(strings.TrimRight(compact.String(), "\n"), "\n") {
+		if utf8.RuneCountInString(line) > 64 {
+			t.Errorf("narrow scan line exceeds 64 cols (%d): %q", utf8.RuneCountInString(line), line)
+		}
+	}
+
+	var expanded bytes.Buffer
+	if err := Scan(&expanded, ScanInput{Format: "pretty", Label: ".", Violations: viols, Config: config.Default(), ShowAll: true}); err != nil {
+		t.Fatalf("Scan ShowAll: %v", err)
+	}
+	if strings.Contains(expanded.String(), "… +3 more") {
+		t.Fatalf("ShowAll must expand all items:\n%s", expanded.String())
 	}
 }
 

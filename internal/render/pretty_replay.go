@@ -3,13 +3,14 @@ package render
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
 	p := palette{color: color}
+	width := termWidth(w)
 	label := res.Repo
 	if label == "" {
 		label = res.Ref
@@ -17,105 +18,121 @@ func renderReplayPretty(w io.Writer, res ReplayResult, color bool) error {
 	if label == "" {
 		label = "."
 	}
-	fmt.Fprintf(w, "%s\n\n", p.boldCyan("Replay  "+label))
-	if res.Check == "window" {
-		renderReplayWindowTable(w, p, res.Points)
-	} else {
-		renderReplayTrendTable(w, p, res.Points)
+	badge := "PASS"
+	if res.BloatAlert || res.AlertCheckpoints > 0 {
+		badge = "ALERT"
 	}
-	renderReplaySummary(w, p, res)
+	writeBanner(w, p, "ratchet replay · "+label, badge, width)
+	fmt.Fprintln(w)
+	if res.Check == "window" {
+		renderReplayWindowTable(w, p, res.Points, width)
+	} else {
+		renderReplayTrendTable(w, p, res.Points, width)
+	}
+	renderReplaySummary(w, p, res, width)
 	return nil
 }
 
-func renderReplayWindowTable(w io.Writer, p palette, points []ReplayPoint) {
-	header := fmt.Sprintf("%s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s",
-		padRight("#", 3), padRight("Date", 10), padRight("SHA", 8),
-		padLeft("ProdLOC", 7), padLeft("Dirs", 4), padLeft("Add/Del (Del%)", 17),
-		padLeft("Vel/C", 6), padLeft("MA", 6), padLeft("Acc", 6),
-		padRight("Status", 6), padRight("Base", 8), padLeft("Win", 3), "Alerts",
+func renderReplayWindowTable(w io.Writer, p palette, points []ReplayPoint, width int) {
+	header := fmt.Sprintf("%s %s %s %s %s %s %s %s",
+		padRight("#", 3), padRight("Date", 10), padRight("SHA", 7),
+		padLeft("LOC", 7), padLeft("Add/Del (Del%)", 17),
+		padLeft("Vel", 5), padRight("State", 5), "Alerts",
 	)
 	fmt.Fprintln(w, p.bold(header))
-	fmt.Fprintln(w, p.dim(strings.Repeat("─", utf8.RuneCountInString(header))))
+	fmt.Fprintln(w, p.dim(strings.Repeat("─", width)))
 	for i, pt := range points {
-		addDel, vel, ma, acc := formatReplayMetrics(i, pt)
-		base := pt.BaseSHA
-		if base == "" {
-			base = "—"
-		}
-		fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s\n",
+		addDel, vel, _, _ := formatReplayMetrics(i, pt)
+		alerts := truncateRight(formatRuleCounts(pt.AlertRules), max(12, width-62))
+		fmt.Fprintf(w, "%s %s %s %s %s %s %s %s\n",
 			padRight(strconv.Itoa(pt.Index), 3),
 			padRight(pt.Date, 10),
-			p.dim(padRight(pt.SHA, 8)),
+			p.dim(padRight(truncateRight(pt.SHA, 7), 7)),
 			padLeft(formatInt(pt.ProdLOC), 7),
-			padLeft(formatInt(pt.Dirs), 4),
 			colorReplayAddDel(p, pt, padLeft(addDel, 17)),
-			padLeft(vel, 6), padLeft(ma, 6), padLeft(acc, 6),
-			colorReplayStatus(p, pt.Status, padRight(pt.Status, 6)),
-			p.dim(padRight(base, 8)),
-			padLeft(strconv.Itoa(pt.WinCommits), 3),
-			formatRuleCounts(pt.AlertRules),
+			padLeft(vel, 5),
+			colorReplayStatus(p, pt.Status, padRight(pt.Status, 5)),
+			p.dim(alerts),
 		)
 	}
 }
 
-func renderReplayTrendTable(w io.Writer, p palette, points []ReplayPoint) {
-	header := fmt.Sprintf("%s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s",
-		padRight("#", 3), padRight("Date", 10), padRight("SHA", 8),
-		padLeft("ProdLOC", 7), padLeft("Dirs", 4), padLeft("Add/Del (Del%)", 17),
-		padLeft("Vel/C", 6), padLeft("MA", 6), padLeft("Acc", 6),
-		padLeft("MaxCmd", 6), padLeft("BigF", 4), padLeft("God", 3),
-		padLeft("TOnl", 4), padLeft("Para", 4), padLeft("Unwr", 4),
+func renderReplayTrendTable(w io.Writer, p palette, points []ReplayPoint, width int) {
+	header := fmt.Sprintf("%s %s %s %s %s %s %s %s %s %s",
+		padRight("#", 3), padRight("Date", 10), padRight("SHA", 7),
+		padLeft("LOC", 7), padLeft("Dirs", 4), padLeft("Add/Del (Del%)", 17),
+		padLeft("Vel", 5), padLeft("Acc", 6), padLeft("Big", 3), padLeft("God", 3),
 	)
 	fmt.Fprintln(w, p.bold(header))
-	fmt.Fprintln(w, p.dim(strings.Repeat("─", utf8.RuneCountInString(header))))
+	fmt.Fprintln(w, p.dim(strings.Repeat("─", width)))
 	for i, pt := range points {
-		addDel, vel, ma, acc := formatReplayMetrics(i, pt)
-		fmt.Fprintf(w, "%s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s  %s\n",
+		addDel, vel, _, acc := formatReplayMetrics(i, pt)
+		fmt.Fprintf(w, "%s %s %s %s %s %s %s %s %s %s\n",
 			padRight(strconv.Itoa(pt.Index), 3),
 			padRight(pt.Date, 10),
-			p.dim(padRight(pt.SHA, 8)),
+			p.dim(padRight(truncateRight(pt.SHA, 7), 7)),
 			padLeft(formatInt(pt.ProdLOC), 7),
 			padLeft(formatInt(pt.Dirs), 4),
 			colorReplayAddDel(p, pt, padLeft(addDel, 17)),
-			padLeft(vel, 6), padLeft(ma, 6), padLeft(acc, 6),
-			padLeft(formatInt(pt.MaxCmdLOC), 6),
-			padLeft(strconv.Itoa(pt.BigFiles), 4),
+			padLeft(vel, 5), padLeft(acc, 6),
+			padLeft(strconv.Itoa(pt.BigFiles), 3),
 			padLeft(strconv.Itoa(pt.GodTypes), 3),
-			padLeft(strconv.Itoa(pt.TestOnly), 4),
-			padLeft(strconv.Itoa(pt.Parallels), 4),
-			padLeft(strconv.Itoa(pt.Unwired), 4),
 		)
 	}
 }
 
-func renderReplaySummary(w io.Writer, p palette, res ReplayResult) {
-	fmt.Fprintf(w, "\n%s\n", p.bold("Summary:"))
+func renderReplaySummary(w io.Writer, p palette, res ReplayResult, width int) {
+	fmt.Fprintf(w, "\n%s\n", p.dim(strings.Repeat("─", width)))
 	status := p.boldGreen("PASS")
 	if res.BloatAlert || res.AlertCheckpoints > 0 {
 		status = p.boldRed("ALERT")
 	}
-	fmt.Fprintf(w, "  Status: %s\n", status)
-	fmt.Fprintf(w, "  Total:  %s / %s prod LOC (%s deletion)\n",
+	fmt.Fprintf(w, "%s  %s / %s prod LOC (%s deletion)\n",
+		status,
 		colorAdded(p, res.TotalAdded),
 		colorDeleted(p, res.TotalDeleted),
 		colorDelPct(p, res.TotalDelPct),
 	)
-	fmt.Fprintf(w, "  Trend:  peak_vel=%.1f · peak_accel=%+.1f · end_vel=%.1f · end_ma_del=%.1f%%\n",
-		res.PeakVel, res.PeakAccel, res.EndVel, res.EndMADelPct,
-	)
+	fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("trend  peak_vel %.1f · peak_accel %+.1f · end_vel %.1f · end_ma_del %.1f%%",
+		res.PeakVel, res.PeakAccel, res.EndVel, res.EndMADelPct)))
 	if res.Check == "window" {
-		fmt.Fprintf(w, "  Alerts: %d/%d checkpoints alerted\n", res.AlertCheckpoints, len(res.Points))
+		fmt.Fprintf(w, "alerts  %d/%d checkpoints", res.AlertCheckpoints, len(res.Points))
 		if len(res.WindowRuleCounts) > 0 {
-			fmt.Fprintf(w, "  Rules:  %s\n", formatRuleSummary(res.WindowRuleCounts))
+			fmt.Fprintf(w, "  ·  %s", formatRuleSummary(res.WindowRuleCounts))
 		}
+		fmt.Fprintln(w)
 		if res.FirstAlert != nil {
-			fmt.Fprintf(w, "  First:  #%d %s %s (%s)\n",
-				res.FirstAlert.Index, res.FirstAlert.Date, res.FirstAlert.SHA, formatRuleCounts(res.FirstAlert.Rules))
+			fmt.Fprintf(w, "%s\n", p.dim(fmt.Sprintf("first  #%d %s %s (%s)",
+				res.FirstAlert.Index, res.FirstAlert.Date, res.FirstAlert.SHA, formatRuleCounts(res.FirstAlert.Rules))))
 		}
 	}
 	if res.BloatAlert && res.AlertReason != "" {
-		fmt.Fprintf(w, "  Reason: %s\n", p.red(res.AlertReason))
+		for _, line := range wrapText(res.AlertReason, width) {
+			fmt.Fprintln(w, p.red(line))
+		}
 	}
+}
+
+func formatRuleSummary(counts map[string]int) string {
+	type pair struct {
+		rule  string
+		count int
+	}
+	items := make([]pair, 0, len(counts))
+	for r, c := range counts {
+		items = append(items, pair{rule: r, count: c})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].count != items[j].count {
+			return items[i].count > items[j].count
+		}
+		return items[i].rule < items[j].rule
+	})
+	parts := make([]string, 0, len(items))
+	for _, it := range items {
+		parts = append(parts, fmt.Sprintf("%s ×%d", it.rule, it.count))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func formatReplayMetrics(index int, pt ReplayPoint) (addDel, vel, ma, acc string) {
