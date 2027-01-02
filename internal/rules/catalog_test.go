@@ -27,8 +27,8 @@ func TestCatalog_Valid(t *testing.T) {
 	if cat.DefaultMode("tsx-components-per-file") != "error" {
 		t.Fatalf("expected tsx-components-per-file default error, got %q", cat.DefaultMode("tsx-components-per-file"))
 	}
-	if cat.DefaultMode("churn-hotspot") != "warn" {
-		t.Fatalf("expected churn-hotspot default warn, got %q", cat.DefaultMode("churn-hotspot"))
+	if cat.DefaultMode("churn-hotspot") != "off" {
+		t.Fatalf("expected churn-hotspot default off, got %q", cat.DefaultMode("churn-hotspot"))
 	}
 }
 
@@ -42,9 +42,9 @@ func TestParse_InvalidCatalog(t *testing.T) {
 		{"field_before_entry", "rules:\n  scope: go\n", "cannot unmarshal"},
 		{"missing_colon", "rules:\n  - id\n", "cannot unmarshal"},
 		{"unknown_rule_field", "rules:\n  - id: a\n    nope: 1\n", "field nope not found"},
-		{"missing_id", "rules:\n  - default_mode: warn\n", "rule missing id"},
-		{"duplicate_id", "rules:\n  - id: dup\n    default_mode: warn\n  - id: dup\n    default_mode: error\n", "duplicate rule"},
-		{"invalid_mode", "rules:\n  - id: bad\n    default_mode: strict\n", "invalid default_mode"},
+		{"missing_id", "rules:\n  - default_mode: error\n", "rule missing id"},
+		{"duplicate_id", "rules:\n  - id: dup\n    default_mode: off\n  - id: dup\n    default_mode: error\n", "duplicate rule"},
+		{"invalid_mode", "rules:\n  - id: bad\n    default_mode: warn\n", "invalid default_mode"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

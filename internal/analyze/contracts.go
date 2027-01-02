@@ -56,13 +56,6 @@ func firstMatchingFile(changed []string, pattern string) string {
 	return ""
 }
 
-func contractSeverity(mode, defaultMode string) string {
-	if mode == "" {
-		return defaultMode
-	}
-	return mode
-}
-
 func withReason(msg, reason string) string {
 	if strings.TrimSpace(reason) == "" {
 		return msg
@@ -119,7 +112,7 @@ func checkSyncGroup(changed []string, rule config.SyncGroupRule, cfg config.Conf
 	msg := fmt.Sprintf("changed %s without updating %s", strings.Join(matched, ", "), strings.Join(missing, ", "))
 	return model.Violation{
 		Rule:     "must-be-in-sync",
-		Severity: contractSeverity(rule.Mode, model.SeverityWarn),
+		Severity: model.SeverityError,
 		Target:   target,
 		File:     firstFile,
 		Message:  withReason(msg, rule.Reason),
@@ -157,7 +150,7 @@ func evalChangedWith(changed []string, cfg config.Config) []model.Violation {
 		msg := fmt.Sprintf("changed %s without updating %s", rule.When, rule.Expect)
 		viols = append(viols, model.Violation{
 			Rule:     "changed-with",
-			Severity: contractSeverity(rule.Mode, model.SeverityWarn),
+			Severity: model.SeverityError,
 			Target:   target,
 			File:     whenFile,
 			Message:  withReason(msg, rule.Reason),
@@ -171,12 +164,11 @@ func checkAppendOnlyFile(filePath string, pair AppendFilePair, rule config.Appen
 	if !pair.ExistedInBase {
 		return model.Violation{}, false
 	}
-	severity := contractSeverity(rule.Mode, model.SeverityError)
 	if !pair.ExistsInHead {
 		msg := fmt.Sprintf("append-only file %s was deleted", filePath)
 		return model.Violation{
 			Rule:     "append-only",
-			Severity: severity,
+			Severity: model.SeverityError,
 			Target:   filePath,
 			File:     filePath,
 			Message:  withReason(msg, rule.Reason),
@@ -190,7 +182,7 @@ func checkAppendOnlyFile(filePath string, pair AppendFilePair, rule config.Appen
 	msg := fmt.Sprintf("append-only file %s modified existing content at line %d", filePath, line)
 	return model.Violation{
 		Rule:     "append-only",
-		Severity: severity,
+		Severity: model.SeverityError,
 		Target:   filePath,
 		File:     filePath,
 		Line:     line,
@@ -269,7 +261,7 @@ func ApplyBless(viols []model.Violation, cfg config.Config, ctx BlessContext) []
 			}
 			stale = append(stale, model.Violation{
 				Rule:     "stale-bless",
-				Severity: model.SeverityWarn,
+				Severity: model.SeverityError,
 				Target:   target,
 				Message:  msg,
 				Fix:      "Remove or update the stale bless entry in ratchet.yaml.",

@@ -25,7 +25,7 @@ changed_with:
 append_only:
   - "migrations/*.sql"
   - path: "CHANGELOG.md"
-    mode: "warn"
+    mode: "off"
     reason: "never rewrite history"
 bless:
   - rule: "append-only"
@@ -43,13 +43,13 @@ bless:
 	if len(cfg.MustBeInSync) != 2 {
 		t.Fatalf("len(MustBeInSync) = %d, want 2", len(cfg.MustBeInSync))
 	}
-	if cfg.MustBeInSync[0].Mode != "warn" || len(cfg.MustBeInSync[0].Paths) != 2 || cfg.MustBeInSync[0].Reason != "keep in sync" {
+	if cfg.MustBeInSync[0].Mode != "error" || len(cfg.MustBeInSync[0].Paths) != 2 || cfg.MustBeInSync[0].Reason != "keep in sync" {
 		t.Fatalf("unexpected must_be_in_sync[0]: %+v", cfg.MustBeInSync[0])
 	}
 	if cfg.MustBeInSync[1].Mode != "error" || cfg.MustBeInSync[1].Paths[1] != "docs/schema.md" {
 		t.Fatalf("unexpected must_be_in_sync[1]: %+v", cfg.MustBeInSync[1])
 	}
-	if len(cfg.ChangedWith) != 1 || cfg.ChangedWith[0].Mode != "warn" || cfg.ChangedWith[0].Expect != "docs/api.md" {
+	if len(cfg.ChangedWith) != 1 || cfg.ChangedWith[0].Mode != "error" || cfg.ChangedWith[0].Expect != "docs/api.md" {
 		t.Fatalf("unexpected changed_with: %+v", cfg.ChangedWith)
 	}
 	if len(cfg.AppendOnly) != 2 {
@@ -58,7 +58,7 @@ bless:
 	if cfg.AppendOnly[0].Path != "migrations/*.sql" || cfg.AppendOnly[0].Mode != "error" {
 		t.Fatalf("unexpected append_only[0]: %+v", cfg.AppendOnly[0])
 	}
-	if cfg.AppendOnly[1].Path != "CHANGELOG.md" || cfg.AppendOnly[1].Mode != "warn" {
+	if cfg.AppendOnly[1].Path != "CHANGELOG.md" || cfg.AppendOnly[1].Mode != "off" {
 		t.Fatalf("unexpected append_only[1]: %+v", cfg.AppendOnly[1])
 	}
 	if len(cfg.Bless) != 1 || cfg.Bless[0].Commit != "abcdef1" || cfg.Bless[0].Rule != "append-only" {
@@ -83,7 +83,7 @@ func TestContractsJSON_ValidAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load JSON failed: %v", err)
 	}
-	if cfg.MustBeInSync[0].Mode != "warn" || cfg.ChangedWith[0].Mode != "warn" || cfg.AppendOnly[0].Mode != "error" {
+	if cfg.MustBeInSync[0].Mode != "error" || cfg.ChangedWith[0].Mode != "error" || cfg.AppendOnly[0].Mode != "error" {
 		t.Fatalf("unexpected default modes: sync=%q cw=%q ao=%q", cfg.MustBeInSync[0].Mode, cfg.ChangedWith[0].Mode, cfg.AppendOnly[0].Mode)
 	}
 }
@@ -100,8 +100,8 @@ func TestContractsYAML_ValidationErrors(t *testing.T) {
 		{"sync bad mode", "version: 1\nmust_be_in_sync:\n  - paths: [\"a.yaml\", \"b.yaml\"]\n    mode: \"fatal\"\n", "invalid mode"},
 		{"changed_with missing expect", "version: 1\nchanged_with:\n  - when: \"a/**\"\n", "when and expect are required"},
 		{"changed_with bad mode", "version: 1\nchanged_with:\n  - when: \"a/**\"\n    expect: \"b.md\"\n    mode: \"bad\"\n", "invalid mode"},
-		{"append_only empty path", "version: 1\nappend_only:\n  - mode: \"warn\"\n", "path is required"},
-		{"append_only bad mode", "version: 1\nappend_only:\n  - path: \"a.sql\"\n    mode: \"nope\"\n", "invalid mode"},
+		{"append_only empty path", "version: 1\nappend_only:\n  - mode: \"error\"\n", "path is required"},
+		{"append_only warn rejected", "version: 1\nappend_only:\n  - path: \"a.sql\"\n    mode: \"warn\"\n", "invalid mode"},
 		{"bless missing target", "version: 1\nbless:\n  - rule: \"r\"\n    commit: \"abcdef1\"\n    reason: \"ok\"\n", "rule and target are required"},
 		{"bless short commit", "version: 1\nbless:\n  - rule: \"r\"\n    target: \"t\"\n    commit: \"abc12\"\n    reason: \"ok\"\n", "7-40 hex"},
 		{"bless non-hex commit", "version: 1\nbless:\n  - rule: \"r\"\n    target: \"t\"\n    commit: \"zzzzzzz\"\n    reason: \"ok\"\n", "7-40 hex"},

@@ -78,7 +78,6 @@ type ScanInput struct {
 	Report     model.Report
 	Violations []model.Violation
 	Config     config.Config
-	FailOnWarn bool
 }
 
 type DiffInput struct {
@@ -88,13 +87,11 @@ type DiffInput struct {
 	BaseReport model.Report
 	HeadReport model.Report
 	Violations []model.Violation
-	FailOnWarn bool
 }
 
 type WindowInput struct {
-	Format     string
-	Report     analyze.WindowReport
-	FailOnWarn bool
+	Format string
+	Report analyze.WindowReport
 }
 
 func Scan(w io.Writer, in ScanInput) error {
@@ -103,14 +100,12 @@ func Scan(w io.Writer, in ScanInput) error {
 	rep := in.Report
 	viols := in.Violations
 	cfg := in.Config
-	failOnWarn := in.FailOnWarn
-	errors, warnings := model.CountBySeverity(viols)
-	pass := !model.ShouldFail(viols, failOnWarn)
+	pass := len(viols) == 0
 	switch resolveFormat(w, format) {
 	case "pretty":
 		return renderScanPretty(w, in, prettyColor())
 	case "summary":
-		return renderSummary(w, viols, failOnWarn, UseColor(w), "")
+		return renderSummary(w, viols, UseColor(w), "")
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -118,22 +113,20 @@ func Scan(w io.Writer, in ScanInput) error {
 			Target     string            `json:"target"`
 			Pass       bool              `json:"pass"`
 			Errors     int               `json:"errors"`
-			Warnings   int               `json:"warnings"`
 			Report     model.Report      `json:"report"`
 			Violations []model.Violation `json:"violations"`
 		}{
 			Target:     label,
 			Pass:       pass,
-			Errors:     errors,
-			Warnings:   warnings,
+			Errors:     len(viols),
 			Report:     rep,
 			Violations: viols,
 		})
 	case "agent":
-		renderAgentList(w, fmt.Sprintf("scan %s", label), "ratchet scan .", viols, failOnWarn)
+		renderAgentList(w, fmt.Sprintf("scan %s", label), "ratchet scan .", viols)
 		return nil
 	case "github":
-		renderGitHub(w, fmt.Sprintf("scan %s", label), "ratchet scan .", viols, failOnWarn)
+		renderGitHub(w, fmt.Sprintf("scan %s", label), "ratchet scan .", viols)
 		return nil
 	}
 
@@ -226,7 +219,7 @@ func Scan(w io.Writer, in ScanInput) error {
 	}
 	renderQualitySection(w, viols)
 
-	fmt.Fprintf(w, "\n%s\n", scanOutcomeLine(viols, failOnWarn))
+	fmt.Fprintf(w, "\n%s\n", scanOutcomeLine(viols))
 	return nil
 }
 
@@ -237,15 +230,13 @@ func Diff(w io.Writer, in DiffInput) error {
 	baseRep := in.BaseReport
 	headRep := in.HeadReport
 	viols := in.Violations
-	failOnWarn := in.FailOnWarn
 	reverify := fmt.Sprintf("ratchet diff --base %s", baseRef)
-	errors, warnings := model.CountBySeverity(viols)
-	pass := !model.ShouldFail(viols, failOnWarn)
+	pass := len(viols) == 0
 	switch resolveFormat(w, format) {
 	case "pretty":
 		return renderDiffPretty(w, in, prettyColor())
 	case "summary":
-		return renderSummary(w, viols, failOnWarn, UseColor(w), fmt.Sprintf("%s → %s", baseRef, headRef))
+		return renderSummary(w, viols, UseColor(w), fmt.Sprintf("%s → %s", baseRef, headRef))
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -254,23 +245,21 @@ func Diff(w io.Writer, in DiffInput) error {
 			Head       string            `json:"head"`
 			Pass       bool              `json:"pass"`
 			Errors     int               `json:"errors"`
-			Warnings   int               `json:"warnings"`
 			ProdLOC    [2]int            `json:"prod_loc"`
 			Violations []model.Violation `json:"violations"`
 		}{
 			Base:       baseRef,
 			Head:       headRef,
 			Pass:       pass,
-			Errors:     errors,
-			Warnings:   warnings,
+			Errors:     len(viols),
 			ProdLOC:    [2]int{baseRep.ProdLOC, headRep.ProdLOC},
 			Violations: viols,
 		})
 	case "agent":
-		renderAgentList(w, fmt.Sprintf("%s -> %s", baseRef, headRef), reverify, viols, failOnWarn)
+		renderAgentList(w, fmt.Sprintf("%s -> %s", baseRef, headRef), reverify, viols)
 		return nil
 	case "github":
-		renderGitHub(w, fmt.Sprintf("%s -> %s", baseRef, headRef), reverify, viols, failOnWarn)
+		renderGitHub(w, fmt.Sprintf("%s -> %s", baseRef, headRef), reverify, viols)
 		return nil
 	}
 
@@ -278,7 +267,7 @@ func Diff(w io.Writer, in DiffInput) error {
 	fmt.Fprintf(w, "prod LOC: %d -> %d (%+d) | dirs: %d -> %d (%+d)\n",
 		baseRep.ProdLOC, headRep.ProdLOC, headRep.ProdLOC-baseRep.ProdLOC,
 		len(baseRep.AllDirs), len(headRep.AllDirs), len(headRep.AllDirs)-len(baseRep.AllDirs))
-	fmt.Fprintln(w, diffOutcomeLine(viols, failOnWarn, "PASS: no architectural regression", "FAIL: %d regression(s):"))
+	fmt.Fprintln(w, diffOutcomeLine(viols, "PASS: no architectural regression", "FAIL: %d regression(s):"))
 	renderViolationsText(w, viols)
 	return nil
 }
@@ -366,7 +355,6 @@ func renderReplayPlainFooter(w io.Writer, res ReplayResult, withWindow bool) {
 func Window(w io.Writer, in WindowInput) error {
 	format := in.Format
 	rep := in.Report
-	failOnWarn := in.FailOnWarn
 	scope := fmt.Sprintf("last %d merges (%s..%s)", rep.Commits, rep.BaseSHA, rep.HeadSHA)
 	reverify := fmt.Sprintf("ratchet window --commits %d", rep.Commits)
 	if rep.Since != "" {
@@ -377,35 +365,32 @@ func Window(w io.Writer, in WindowInput) error {
 			reverify = fmt.Sprintf("ratchet window --since %s", rep.Since)
 		}
 	}
-	errors, warnings := model.CountBySeverity(rep.Violations)
-	pass := !model.ShouldFail(rep.Violations, failOnWarn)
+	pass := len(rep.Violations) == 0
 	switch resolveFormat(w, format) {
 	case "pretty":
 		return renderWindowPretty(w, scope, in, prettyColor())
 	case "summary":
-		return renderSummary(w, rep.Violations, failOnWarn, UseColor(w), scope)
+		return renderSummary(w, rep.Violations, UseColor(w), scope)
 	case "json":
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(struct {
-			Pass     bool                 `json:"pass"`
-			Errors   int                  `json:"errors"`
-			Warnings int                  `json:"warnings"`
-			Window   analyze.WindowReport `json:"window"`
+			Pass   bool                 `json:"pass"`
+			Errors int                  `json:"errors"`
+			Window analyze.WindowReport `json:"window"`
 		}{
-			Pass:     pass,
-			Errors:   errors,
-			Warnings: warnings,
-			Window:   rep,
+			Pass:   pass,
+			Errors: len(rep.Violations),
+			Window: rep,
 		})
 	case "agent":
-		renderAgentList(w, scope, reverify, rep.Violations, failOnWarn)
+		renderAgentList(w, scope, reverify, rep.Violations)
 		if rep.PRNote != "" {
 			fmt.Fprintf(w, "note: %s\n", rep.PRNote)
 		}
 		return nil
 	case "github":
-		renderGitHub(w, scope, reverify, rep.Violations, failOnWarn)
+		renderGitHub(w, scope, reverify, rep.Violations)
 		if rep.PRNote != "" {
 			fmt.Fprintf(w, "note: %s\n", rep.PRNote)
 			appendStepSummaryNote(rep.PRNote)
@@ -417,7 +402,7 @@ func Window(w io.Writer, in WindowInput) error {
 	fmt.Fprintf(w, "prod LOC: %d -> %d (%+d) | +%d / -%d (%d%% deletion) | dirs: +%d / -%d\n",
 		rep.ProdLOCBase, rep.ProdLOCHead, rep.ProdLOCHead-rep.ProdLOCBase,
 		rep.Added, rep.Deleted, rep.DelPct, len(rep.NewDirs), len(rep.DeletedDirs))
-	fmt.Fprintln(w, diffOutcomeLine(rep.Violations, failOnWarn, "PASS: no cumulative bloat alert", "FAIL: %d cumulative alert(s):"))
+	fmt.Fprintln(w, diffOutcomeLine(rep.Violations, "PASS: no cumulative bloat alert", "FAIL: %d cumulative alert(s):"))
 	if rep.PRNote != "" {
 		fmt.Fprintf(w, "note: %s\n", rep.PRNote)
 	}

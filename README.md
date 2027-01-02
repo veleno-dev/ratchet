@@ -35,11 +35,10 @@ ratchet ui [dir]
 ratchet ui --addr 127.0.0.1:0 [dir]
 
 # PR CI gate — fails only on regressions against base ref
-# Formats: text (auto-pretty ANSI on TTY, plain in pipes), pretty, plain, json, agent, github
-# Pass --fail-on-warn to exit 1 when warnings (e.g. quality rules in warn mode) are reported.
+# Formats: text (auto-pretty ANSI on TTY, plain in pipes), pretty, summary, plain, json, agent, github
 ratchet diff --base origin/main --format github
 
-# Snapshot audit (fails on any error; pass --fail-on-warn to fail on warnings too)
+# Snapshot audit (binary PASS/FAIL)
 ratchet scan .
 
 # Sliding-window cumulative bloat & churn check across last N merges or duration

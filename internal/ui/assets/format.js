@@ -23,21 +23,15 @@ export function fmtDelta(num) {
 }
 
 export function sevTag(severity) {
-  if (severity === "warn") {
-    return '<span class="tag warn">WARN</span>';
-  }
   if (severity === "off") {
     return '<span class="tag off">OFF</span>';
   }
   return '<span class="tag err">FAIL</span>';
 }
 
-export function passTag(pass, warnings) {
+export function passTag(pass) {
   if (!pass) {
     return '<span class="tag err">FAIL</span>';
-  }
-  if (warnings > 0) {
-    return '<span class="tag warn">PASS · ' + fmtInt(warnings) + " warn</span>";
   }
   return '<span class="tag ok">PASS</span>';
 }

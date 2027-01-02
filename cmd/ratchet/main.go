@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/veleno-dev/ratchet/internal/model"
 	"github.com/veleno-dev/ratchet/internal/render"
 	"github.com/veleno-dev/ratchet/internal/run"
 	"github.com/veleno-dev/ratchet/internal/setup"
@@ -102,18 +101,16 @@ func cmdUI(args []string) int {
 }
 
 type checkFlags struct {
-	cfgPath    *string
-	format     *string
-	failOnWarn *bool
-	summary    *bool
+	cfgPath *string
+	format  *string
+	summary *bool
 }
 
 func registerCheckFlags(fs *flag.FlagSet) checkFlags {
 	return checkFlags{
-		cfgPath:    fs.String("config", "", "path to ratchet.yaml"),
-		format:     fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, summary, plain, json, agent, or github"),
-		failOnWarn: fs.Bool("fail-on-warn", false, "exit 1 when warnings are reported"),
-		summary:    fs.Bool("summary", false, "compact per-rule summary scorecard"),
+		cfgPath: fs.String("config", "", "path to ratchet.yaml"),
+		format:  fs.String("format", "text", "output format: text (auto-pretty on TTY), pretty, summary, plain, json, agent, or github"),
+		summary: fs.Bool("summary", false, "compact per-rule summary scorecard"),
 	}
 }
 
@@ -139,11 +136,10 @@ func cmdScan(args []string) int {
 		Report:     scanRes.Report,
 		Violations: scanRes.Violations,
 		Config:     scanRes.Config,
-		FailOnWarn: *cf.failOnWarn,
 	}); err != nil {
 		return die(err)
 	}
-	if model.ShouldFail(scanRes.Violations, *cf.failOnWarn) {
+	if len(scanRes.Violations) > 0 {
 		return 1
 	}
 	return 0
@@ -157,13 +153,12 @@ func cmdDiff(args []string) int {
 	cf := registerCheckFlags(fs)
 	fs.Parse(args)
 	code, err := run.Diff(os.Stdout, run.DiffOpts{
-		Dir:        targetDir(fs),
-		Base:       *baseRef,
-		Head:       *headRef,
-		FreezeCSV:  *freezeCSV,
-		Config:     *cf.cfgPath,
-		Format:     cf.resolvedFormat(),
-		FailOnWarn: *cf.failOnWarn,
+		Dir:       targetDir(fs),
+		Base:      *baseRef,
+		Head:      *headRef,
+		FreezeCSV: *freezeCSV,
+		Config:    *cf.cfgPath,
+		Format:    cf.resolvedFormat(),
 	})
 	if err != nil {
 		return die(err)
@@ -181,15 +176,14 @@ func cmdWindow(args []string) int {
 	cf := registerCheckFlags(fs)
 	fs.Parse(args)
 	code, err := run.Window(os.Stdout, run.WindowOpts{
-		Dir:        targetDir(fs),
-		Ref:        *ref,
-		Base:       *baseRef,
-		Head:       *headRef,
-		Commits:    *commitsN,
-		Since:      *since,
-		Config:     *cf.cfgPath,
-		Format:     cf.resolvedFormat(),
-		FailOnWarn: *cf.failOnWarn,
+		Dir:     targetDir(fs),
+		Ref:     *ref,
+		Base:    *baseRef,
+		Head:    *headRef,
+		Commits: *commitsN,
+		Since:   *since,
+		Config:  *cf.cfgPath,
+		Format:  cf.resolvedFormat(),
 	})
 	if err != nil {
 		return die(err)

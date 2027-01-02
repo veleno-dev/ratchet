@@ -161,8 +161,8 @@ function syncChrome(data) {
   const meta = data.meta;
   els.repoName.textContent = meta.name;
   els.repoRef.textContent = meta.is_git ? "@ " + meta.branch + " (" + meta.head_sha + ")" : "non-git directory";
-  els.topStatus.innerHTML = passTag(data.pass, data.warnings);
-  setCount("cnt-findings", data.errors + data.warnings);
+  els.topStatus.innerHTML = passTag(data.pass);
+  setCount("cnt-findings", data.errors);
   setCount("cnt-rules", data.quality_rules);
   els.railMeta.innerHTML =
     esc(meta.path) + "<br>" +
@@ -225,7 +225,7 @@ async function loadDiff() {
   const base = encodeURIComponent(state.diffOpts.base || "");
   try {
     state.diff = await fetchJSON("/api/diff?base=" + base);
-    setCount("cnt-diff", state.diff.errors + state.diff.warnings);
+    setCount("cnt-diff", state.diff.errors);
     if (state.view === "diff") renderCurrentView();
   } catch (err) {
     if (state.view === "diff") els.root.innerHTML = '<div class="error-banner">' + esc(err.message) + "</div>";
@@ -237,7 +237,7 @@ async function loadWindow() {
   const qs = kind === "since" ? "since=" + encodeURIComponent(val) : "commits=" + encodeURIComponent(val);
   try {
     state.window = await fetchJSON("/api/window?" + qs);
-    setCount("cnt-window", state.window.errors + state.window.warnings);
+    setCount("cnt-window", state.window.errors);
     if (state.view === "window") renderCurrentView();
   } catch (err) {
     if (state.view === "window") els.root.innerHTML = '<div class="error-banner">' + esc(err.message) + "</div>";
