@@ -178,7 +178,7 @@ func TestPretty_DiffWindowReplay(t *testing.T) {
 	}
 	hOut := heatBuf.String()
 	wantRow0 := strings.Repeat(". ", 18) + strings.Repeat(" ", 35)
-	for _, want := range []string{"CHANNELS 0..z (tree order)", wowHeader, "Files", "2 → 2 files", wantRow0, "Z", "scale 1..Z", ". unchanged", "zoom: ratchet replay", "errors 4 → 2"} {
+	for _, want := range []string{"CHANNELS 0..z (tree order)", wowHeader, "Files", "2 → 2 files", wantRow0, "Z", "z", "scale A..Z (+) / a..z (-)", ". unchanged", "zoom: ratchet replay", "errors 4 → 2"} {
 		if !strings.Contains(hOut, want) {
 			t.Errorf("replay channel printout missing %q:\n%s", want, hOut)
 		}
